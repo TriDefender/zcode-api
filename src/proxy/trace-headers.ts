@@ -21,9 +21,11 @@ const SESSION_PREFIXES = ["sess_", SUBAGENT_PREFIX];
  * conversation turn is the moral equivalent of the main agent loop ("main");
  * an explicit ctx.sessionType wins when provided and valid.
  */
-function resolveSessionType(ctx: ZcodeTraceContext): "main" | "subagent" | "other" {
+function resolveSessionType(ctx: ZcodeTraceContext): "main" | "subagent" | "other" | "side_chat" {
   const explicit = ctx.sessionType?.trim();
-  if (explicit === "main" || explicit === "subagent" || explicit === "other") return explicit;
+  // 4.0.0 added `side_chat` to the official session-type enum; forward it
+  // verbatim instead of collapsing it to `main`.
+  if (explicit === "main" || explicit === "subagent" || explicit === "other" || explicit === "side_chat") return explicit;
   if (ctx.sessionId?.startsWith(SUBAGENT_PREFIX) && ctx.sessionId.length > SUBAGENT_PREFIX.length) return "subagent";
   return "main";
 }
