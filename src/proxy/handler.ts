@@ -406,7 +406,9 @@ export async function proxyRequest(
         return dispatch(currentReq, upstreamHeaderPairs);
       },
       {
-        isAborted: () => clientReq.signal.aborted,
+        // A watchdog timeout aborts `upstreamAbort` too; retrying an already
+        // aborted dispatch would only burn the connect ladder.
+        isAborted: () => upstreamAbort.signal.aborted,
         onRetry: (attempt, err) => {
           if (debug) debugError(reqId, "upstream_connect_retry", `attempt ${attempt}/${MAX_CONNECT_ATTEMPTS - 1} failed (${err.message}), retrying in ${500 * attempt}ms`);
           console.log(`${reqId} upstream connect failed (${err.message}), retry ${attempt + 1}/${MAX_CONNECT_ATTEMPTS} in ${500 * attempt}ms`);
