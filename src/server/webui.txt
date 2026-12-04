@@ -464,7 +464,7 @@
       // e.g. before the proxy key has been entered). Mirrors the advertised
       // subset in src/provider/models.ts (ADVERTISED_MODEL_IDS).
       var KNOWN_MODELS = [
-        "glm-5.3", "glm-5.3-flash"
+        "glm-5.4", "glm-5.3", "glm-5.3-flash"
       ];
 
       var DEFAULT_SETTINGS = {

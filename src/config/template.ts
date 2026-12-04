@@ -69,6 +69,7 @@ defaultModel: glm-5.3
 # the pinned catalog are advertised without specs (no context window/reasoning
 # levels) until added to MODELS in src/provider/models.ts.
 models:
+  - glm-5.4
   - glm-5.3
   - glm-5.3-flash
 
@@ -253,7 +254,24 @@ clientSigning:
 highspeed:
   enabled: true
   origin: "https://zcode.z.ai"
-  models: ["glm-5.3", "glm-5.2", "glm-5.1"]
+  # rev 47 card list: only these two families are draw-eligible.
+  models: ["glm-5.3", "glm-5.3-flash"]
+
+# Upstream resilience (optional). Retries happen before any response bytes
+# reach the client; transient statuses are 408/409/429/5xx, and an explicit
+# x-should-retry wins. Retry-After is honoured when shorter than 60s or the
+# computed backoff. Set
+# upstream.retry.enabled: false (or ZCODE_UPSTREAM_RETRY=off) for the previous
+# no-retry behavior. Timeouts use 0 to disable.
+upstream:
+  retry:
+    enabled: true
+    maxAttempts: 2
+    baseDelayMs: 2000
+    maxDelayMs: 60000
+  stream:
+    headerTimeoutMs: 600000
+    idleTimeoutMs: 300000
 
 # Update check (env-only, no YAML keys): ZCODE_UPDATE_CHECK=off disables the
 # automatic startup check; ZCODE_UPDATE_SKIP=v4.7.6,v4.7.7 mutes specific

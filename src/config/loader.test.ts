@@ -34,10 +34,31 @@ beforeEach(() => {
   delete process.env.ZCODE_MCP_GATEWAY_ORIGIN;
   delete process.env.ZCODE_MEDIA_GATEWAY;
   delete process.env.ZCODE_MEDIA_GATEWAY_ORIGIN;
+  delete process.env.ZCODE_UPSTREAM_RETRY;
+  delete process.env.ZCODE_UPSTREAM_RETRY_MAX_ATTEMPTS;
+  delete process.env.ZCODE_UPSTREAM_RETRY_BASE_DELAY_MS;
+  delete process.env.ZCODE_UPSTREAM_RETRY_MAX_DELAY_MS;
+  delete process.env.ZCODE_STREAM_HEADER_TIMEOUT_MS;
+  delete process.env.ZCODE_STREAM_IDLE_TIMEOUT_MS;
 });
 
 afterEach(() => {
   rmSync(TMP, { recursive: true, force: true });
+});
+
+describe("upstream defaults", () => {
+  it("uses the shared retry and timeout defaults", () => {
+    const cfg = loadConfig(writeYaml(``));
+    expect(cfg.upstream).toEqual({
+      retry: { enabled: true, maxAttempts: 2, baseDelayMs: 2000, maxDelayMs: 60000 },
+      stream: { headerTimeoutMs: 600000, idleTimeoutMs: 300000 },
+    });
+  });
+
+  it("caps a runaway retry-attempt setting", () => {
+    const path = writeYaml(`upstream:\n  retry:\n    maxAttempts: 100\n`);
+    expect(loadConfig(path).upstream?.retry.maxAttempts).toBe(10);
+  });
 });
 
 describe("identity.deviceMid", () => {
@@ -150,7 +171,7 @@ logging:
     expect(cfg.server.host).toBe("0.0.0.0");
     expect(cfg.provider).toBe("zai");
     expect(cfg.defaultModel).toBe("glm-5.3");
-    expect(cfg.models).toEqual(["glm-5.3", "glm-5.3-flash"]);
+    expect(cfg.models).toEqual(["glm-5.4", "glm-5.3", "glm-5.3-flash"]);
     expect(cfg.logging.level).toBe("info");
     expect(cfg.providers.zai.anthropicBase).toBe("https://api.z.ai/api/anthropic");
     expect(cfg.providers.zai_cn.openaiBase).toBe("https://open.bigmodel.cn/api/coding/paas/v4");

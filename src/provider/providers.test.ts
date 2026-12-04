@@ -99,11 +99,11 @@ describe("models", () => {
     expect(v("glm-5.2")).toBeUndefined();
   });
 
-  it("defaults the advertised face to exactly the glm-5.3 pair", () => {
+  it("defaults the advertised face to the rev 47 coding-plan list", () => {
     // ADVERTISED_MODEL_IDS is the default /v1/models + webui face (loader
     // DEFAULTS.MODELS mirrors it); every default entry is backed by a full
     // catalog entry (spec parity).
-    expect(ADVERTISED_MODEL_IDS).toEqual(["glm-5.3", "glm-5.3-flash"]);
+    expect(ADVERTISED_MODEL_IDS).toEqual(["glm-5.4", "glm-5.3", "glm-5.3-flash"]);
     for (const id of ADVERTISED_MODEL_IDS) {
       expect(MODELS.find((e) => e.id === id)).toBeDefined();
     }

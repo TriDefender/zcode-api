@@ -54,11 +54,23 @@ export const MODELS: ModelDef[] = [
 ];
 
 /**
- * Default advertised pair for `/v1/models` and the webui picker, used when
- * config.yaml omits `models:` (mirrored by loader DEFAULTS.MODELS). Do not
+ * Advertised defaults per plan, from zcode-builtin rev 47
+ * (`resources/config/provider/zcode-builtin.json`): the coding-plan providers
+ * list GLM-5.4/5.3/5.3-Flash, while the start-plan gateway lists
+ * GLM-5.4/5.3-Flash/5.2/5-Turbo. An explicit `models:` in config.yaml always
+ * wins. Single source for the loader and the advertised face.
+ */
+export const DEFAULT_MODELS_BY_PLAN = {
+  "coding-plan": ["glm-5.4", "glm-5.3", "glm-5.3-flash"],
+  "start-plan": ["glm-5.4", "glm-5.3-flash", "glm-5.2", "glm-5-turbo"],
+} as const;
+
+/**
+ * Default advertised list for `/v1/models` and the webui picker, used when
+ * config.yaml omits `models:` (derived from the coding-plan list above). Do not
  * trim MODELS itself to match: the translator still needs the full catalog
  * for maxOutputTokens clamps and reasoning detection on unadvertised (but
  * forwardable) models. The live advertised list is config.models —
  * handleListModels enriches it with MODELS catalog metadata.
  */
-export const ADVERTISED_MODEL_IDS: readonly string[] = ["glm-5.3", "glm-5.3-flash"];
+export const ADVERTISED_MODEL_IDS: readonly string[] = DEFAULT_MODELS_BY_PLAN["coding-plan"];
