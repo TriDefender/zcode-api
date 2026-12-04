@@ -216,7 +216,7 @@ export interface HighspeedConfig {
   enabled: boolean;
   /** Base origin of the highspeed gateway. Default `"https://zcode.z.ai"`. */
   origin: string;
-  /** Eligible model prefixes that trigger draws / accept cards. Default `["glm-5.3", "glm-5.2", "glm-5.1"]`. */
+  /** Eligible model prefixes that trigger draws / accept cards. Default `["glm-5.3", "glm-5.3-flash"]` (rev 47 card list). */
   models: string[];
 }
 
@@ -235,6 +235,33 @@ export interface MediaConfig {
   enabled: boolean;
   /** Base origin of the ToolHub + video_edit upstreams. Default `"https://zcode.z.ai"`. */
   upstreamOrigin: string;
+}
+
+/**
+ * Optional upstream resilience policy. Both switches are additive: a config
+ * without this block keeps the defaults applied by the loader.
+ */
+export interface UpstreamRetryConfig {
+  /** Retry transient upstream responses before any body reaches the client. Default `true`. */
+  enabled: boolean;
+  /** Total attempts including the first one. Default `2` (one retry). */
+  maxAttempts: number;
+  /** Backoff base in ms. Default `2000`. */
+  baseDelayMs: number;
+  /** Backoff / server-hint ceiling in ms. Default `60000`. */
+  maxDelayMs: number;
+}
+
+export interface UpstreamStreamConfig {
+  /** Time allowed between dispatch and response headers, ms. `0` disables. Default `600000`. */
+  headerTimeoutMs: number;
+  /** Time allowed between body chunks, ms (also covers the first chunk). `0` disables. Default `300000`. */
+  idleTimeoutMs: number;
+}
+
+export interface UpstreamConfig {
+  retry: UpstreamRetryConfig;
+  stream: UpstreamStreamConfig;
 }
 
 /** Top-level proxy configuration. */
@@ -274,6 +301,11 @@ export interface ProxyConfig {
   clientSigning: ClientSigningConfig;
   /** HighSpeed 加速卡 worker (enabled by default — the official client has no toggle). */
   highspeed: HighspeedConfig;
+  /**
+   * Optional upstream retry / stall-watchdog policy. Present after
+   * `loadConfig`; optional so partial test configs keep compiling.
+   */
+  upstream?: UpstreamConfig;
   /** GLM MCP hosted-tool configuration. */
   mcp: McpConfig;
   /** Seed-family media faces (Volcano-shaped REST → ToolHub/video_edit upstreams). */

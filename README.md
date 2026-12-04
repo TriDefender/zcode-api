@@ -111,7 +111,7 @@ env_key = "ZCODE_API_KEY"   # 任意非空值即可，除非你设置了代理�
 |--------|-----|
 | API 地址 (Base URL) | `http://127.0.0.1:8080/v1` |
 | API Key | 你的代理密钥（没设就随便填） |
-| 模型 | `glm-5.3`、`glm-5.3-flash`，见下方模型表 |
+| 模型 | `glm-5.4`、`glm-5.3`、`glm-5.3-flash`，见下方模型表 |
 
 Anthropic 格式的工具（如某些 Claude 客户端）地址填 `http://127.0.0.1:8080`，路径 `/v1/messages` 代理会自动接。
 
@@ -188,6 +188,8 @@ services:
 | `ZCODE_PANEL_HOST` | `127.0.0.1` | 面板监听地址。Docker bridge 网络下 `-p` 映射不到容器回环，可设 `0.0.0.0`；此时**必须配强 token，且不要把端口暴露到公网** |
 | `ZCODE_UPDATE_CHECK` | 开 | 设为 `off`/`0` 关闭启动时的「有新版」检查（只提示，不自动更新） |
 | `ZCODE_UPDATE_SKIP` | 无 | 逗号分隔要忽略的版本，如 `v4.7.6,v4.7.7` |
+| `ZCODE_UPSTREAM_RETRY` | 开 | 在上游返回 408/409/429/5xx 或 `x-should-retry` 且尚未向客户端发送任何字节时自动重试；设为 `off`/`0` 关闭 |
+| `ZCODE_STREAM_IDLE_TIMEOUT_MS` | `300000` | 上游流超过该时长没有新字节时中止（`0` 关闭） |
 
 套餐类型（`plan`: `coding-plan` 个人套餐 / `start-plan` 体验套餐）在面板里按 <kbd>t</kbd> 切换，会写回 config.yaml。
 
@@ -236,6 +238,7 @@ ssh -N -L 8090:127.0.0.1:8090 user@host
 
 | 模型 | 上下文 | 最大输出 |
 |------|--------|----------|
+| `glm-5.4`（视觉） | 1M | 128K |
 | `glm-5.3` | 1M | 128K |
 | `glm-5.3-flash`（视觉） | 1M | 128K |
 

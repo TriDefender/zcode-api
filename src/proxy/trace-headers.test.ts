@@ -56,6 +56,8 @@ describe("buildZcodeTraceHeaders — session-type derivation (gateway system-sha
     // "other" branch of the resolveSessionType whitelist — consolidated here
     // from upstream.test.ts so the pure-function seam owns all its coverage.
     expect(buildZcodeTraceHeaders({ sessionType: "other" })["x-zcode-session-type"]).toBe("other");
+    // 4.0.0 added `side_chat` to the official enum.
+    expect(buildZcodeTraceHeaders({ sessionType: "side_chat" })["x-zcode-session-type"]).toBe("side_chat");
   });
 
   it("explicit sessionType beats a contradicting session-id prefix", () => {

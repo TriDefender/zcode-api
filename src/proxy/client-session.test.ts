@@ -38,6 +38,32 @@ describe("client session resolver", () => {
     expect(result.upstreamSessionId).toBe("sess_thread_1");
   });
 
+  it("forwards the official side_chat session type", () => {
+    const resolver = createClientSessionResolver();
+    const body = JSON.stringify({ model: "glm-5.3", messages: [{ role: "user", content: "Hi" }] });
+    const result = resolver.resolve(
+      makeReq(body, { "x-session-id": "sess_side", "x-zcode-session-type": "side_chat" }),
+      body,
+      "anthropic",
+      "glm-5.3",
+      CFG,
+    );
+    expect(result.sessionType).toBe("side_chat");
+  });
+
+  it("ignores an unknown session type", () => {
+    const resolver = createClientSessionResolver();
+    const body = JSON.stringify({ model: "glm-5.3", messages: [{ role: "user", content: "Hi" }] });
+    const result = resolver.resolve(
+      makeReq(body, { "x-session-id": "sess_other", "x-zcode-session-type": "bogus" }),
+      body,
+      "anthropic",
+      "glm-5.3",
+      CFG,
+    );
+    expect(result.sessionType).toBeUndefined();
+  });
+
   it("preserves explicit subagent session headers for emission-time prefix stripping", () => {
     const resolver = createClientSessionResolver();
     const body = JSON.stringify({ model: "glm-4.6", messages: [{ role: "user", content: "Hi" }] });

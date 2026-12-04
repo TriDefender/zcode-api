@@ -17,6 +17,7 @@ import { credentialString } from "../auth/types.js";
 import { buildLlmIdentityHeaders } from "./identity.js";
 import { buildZcodeTraceHeaders } from "./trace-headers.js";
 import { sessionIdForHeader, shouldUseExactTraceHeaders } from "./session-context.js";
+import type { ClientSessionType } from "./client-session.js";
 
 export interface UpstreamClientSession {
   source?: "none" | "explicit" | "lineage";
@@ -24,7 +25,7 @@ export interface UpstreamClientSession {
   sessionId?: string;
   upstreamSessionId?: string;
   /** Explicit x-zcode-session-type override (wins over sessionId-prefix derivation). */
-  sessionType?: "main" | "subagent" | "other";
+  sessionType?: ClientSessionType;
   requestId?: string;
   traceId?: string;
   queryId?: string;

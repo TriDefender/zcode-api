@@ -112,7 +112,7 @@ In your tool's "Custom Provider" section, fill in:
 |--------|-----|
 | API address (Base URL) | `http://127.0.0.1:8080/v1` |
 | API Key | Your proxy key (anything, if unset) |
-| Model | `glm-5.3`, `glm-5.3-flash` — see the model table below |
+| Model | `glm-5.4`, `glm-5.3`, `glm-5.3-flash` — see the model table below |
 
 Anthropic-format tools (e.g. some Claude clients) should use `http://127.0.0.1:8080` as the address; the proxy handles the `/v1/messages` path automatically.
 
@@ -189,6 +189,8 @@ The config file is `config.yaml` in the project root (auto-generated on first st
 | `ZCODE_PANEL_HOST` | `127.0.0.1` | Panel bind address. Docker bridge networks cannot `-p`-map a loopback bind, so set `0.0.0.0` there; pair it with a **strong token** and do **not** expose the port publicly |
 | `ZCODE_UPDATE_CHECK` | on | Set to `off`/`0` to disable the startup "new version" check (it only notifies, it never updates in place) |
 | `ZCODE_UPDATE_SKIP` | none | Comma-separated tags to mute, e.g. `v4.7.6,v4.7.7` |
+| `ZCODE_UPSTREAM_RETRY` | on | Retry transient upstream responses (408/409/429/5xx or `x-should-retry`) before any byte reaches the client; set to `off`/`0` to disable |
+| `ZCODE_STREAM_IDLE_TIMEOUT_MS` | `300000` | Abort an upstream stream that stops producing bytes this long (`0` disables) |
 
 The plan type (`plan`: `coding-plan` personal / `start-plan` trial) can be toggled in the panel with <kbd>t</kbd>, which writes the change back to config.yaml.
 
@@ -237,6 +239,7 @@ The table below is for reference only:
 
 | Model | Context | Max Output |
 |------|--------|----------|
+| `glm-5.4` (vision) | 1M | 128K |
 | `glm-5.3`  | 1M | 128K |
 | `glm-5.3-flash` (vision) | 1M | 128K |
 

@@ -3,7 +3,9 @@
  */
 import { readFileSync, existsSync } from "node:fs";
 import { parse } from "yaml";
-import type { ClientIdentityConfig, ProxyConfig, ProviderEndpoints, ProxyIdentity, ResponsesConfig, McpConfig, AsyncConfig, EndpointRoutingConfig, ClientSigningConfig, HighspeedConfig, ClaimConfig, MediaConfig } from "./types.js";
+import type { ClientIdentityConfig, ProxyConfig, ProviderEndpoints, ProxyIdentity, ResponsesConfig, McpConfig, AsyncConfig, EndpointRoutingConfig, ClientSigningConfig, HighspeedConfig, ClaimConfig, MediaConfig, UpstreamConfig } from "./types.js";
+import { DEFAULT_STREAM_TIMEOUTS, DEFAULT_UPSTREAM_RETRY, MAX_UPSTREAM_RETRY_ATTEMPTS } from "./upstream-defaults.js";
+import { DEFAULT_MODELS_BY_PLAN } from "../provider/models.js";
 
 /** Environment variable keys that override YAML values. */
 const ENV = {
@@ -28,6 +30,12 @@ const ENV = {
   MCP_GATEWAY_ORIGIN: "ZCODE_MCP_GATEWAY_ORIGIN",
   MEDIA_ENABLED: "ZCODE_MEDIA_GATEWAY",
   MEDIA_ORIGIN: "ZCODE_MEDIA_GATEWAY_ORIGIN",
+  UPSTREAM_RETRY_ENABLED: "ZCODE_UPSTREAM_RETRY",
+  UPSTREAM_RETRY_MAX_ATTEMPTS: "ZCODE_UPSTREAM_RETRY_MAX_ATTEMPTS",
+  UPSTREAM_RETRY_BASE_DELAY_MS: "ZCODE_UPSTREAM_RETRY_BASE_DELAY_MS",
+  UPSTREAM_RETRY_MAX_DELAY_MS: "ZCODE_UPSTREAM_RETRY_MAX_DELAY_MS",
+  UPSTREAM_HEADER_TIMEOUT_MS: "ZCODE_STREAM_HEADER_TIMEOUT_MS",
+  UPSTREAM_IDLE_TIMEOUT_MS: "ZCODE_STREAM_IDLE_TIMEOUT_MS",
 } as const;
 
 /**
@@ -43,7 +51,7 @@ const DEFAULTS = {
   PROVIDER: "zai" as const,
   PLAN: "coding-plan" as const,
   DEFAULT_MODEL: "glm-5.3",
-  MODELS: ["glm-5.3", "glm-5.3-flash"],
+  MODELS: [...DEFAULT_MODELS_BY_PLAN["coding-plan"]],
   LOG_LEVEL: "info" as const,
   ZAI_ANTHROPIC_BASE: "https://api.z.ai/api/anthropic",
   ZAI_OPENAI_BASE: "https://api.z.ai/api/coding/paas/v4",
@@ -90,7 +98,16 @@ const DEFAULTS = {
   CLIENT_SIGNING_ENABLED: true,
   HIGHSPEED_ENABLED: true,
   HIGHSPEED_ORIGIN: "https://zcode.z.ai",
-  HIGHSPEED_MODELS: ["glm-5.3", "glm-5.2", "glm-5.1"],
+  // rev 47 (`resources/config/provider/zcode-builtin.json`): the
+  // account:{zai,bigmodel}-highspeed-card providers list exactly these two.
+  // Drawing for other families only burns 400s / missed draws.
+  HIGHSPEED_MODELS: ["glm-5.3", "glm-5.3-flash"],
+  UPSTREAM_RETRY_ENABLED: DEFAULT_UPSTREAM_RETRY.enabled,
+  UPSTREAM_RETRY_MAX_ATTEMPTS: DEFAULT_UPSTREAM_RETRY.maxAttempts,
+  UPSTREAM_RETRY_BASE_DELAY_MS: DEFAULT_UPSTREAM_RETRY.baseDelayMs,
+  UPSTREAM_RETRY_MAX_DELAY_MS: DEFAULT_UPSTREAM_RETRY.maxDelayMs,
+  UPSTREAM_HEADER_TIMEOUT_MS: DEFAULT_STREAM_TIMEOUTS.headerTimeoutMs,
+  UPSTREAM_IDLE_TIMEOUT_MS: DEFAULT_STREAM_TIMEOUTS.idleTimeoutMs,
 };
 
 /**
@@ -132,7 +149,7 @@ export function loadConfig(path: string): ProxyConfig {
 
   // --- models ---
   const defaultModel = typeof parsed?.defaultModel === "string" ? parsed.defaultModel : DEFAULTS.DEFAULT_MODEL;
-  const models = Array.isArray(parsed?.models) ? parsed.models : [...DEFAULTS.MODELS];
+  const models = Array.isArray(parsed?.models) ? parsed.models : [...DEFAULT_MODELS_BY_PLAN[plan]];
 
   // --- logging ---
   const logLevel = resolveLogLevel(parsed?.logging?.level);
@@ -156,6 +173,7 @@ export function loadConfig(path: string): ProxyConfig {
   const endpointRouting = resolveEndpointRoutingConfig(parsed?.endpointRouting);
   const clientSigning = resolveClientSigningConfig(parsed?.clientSigning);
   const highspeed = resolveHighspeedConfig(parsed?.highspeed);
+  const upstream = resolveUpstreamConfig(parsed?.upstream);
 
   const config: ProxyConfig = {
     server: { port, host },
@@ -171,6 +189,7 @@ export function loadConfig(path: string): ProxyConfig {
     endpointRouting,
     clientSigning,
   highspeed,
+    upstream,
     mcp,
     media,
     async: asyncCfg,
@@ -312,6 +331,50 @@ function resolveClientSigningConfig(raw: unknown): ClientSigningConfig {
   const enabledEnv = process.env[ENV.CLIENT_SIGNING_ENABLED];
   return {
     enabled: enabledEnv !== undefined ? resolveBool(enabledEnv, DEFAULTS.CLIENT_SIGNING_ENABLED) : resolveBool(obj.enabled, DEFAULTS.CLIENT_SIGNING_ENABLED),
+  };
+}
+
+function resolveUpstreamConfig(raw: unknown): UpstreamConfig {
+  const obj = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+  const retryRaw = obj.retry && typeof obj.retry === "object" ? obj.retry as Record<string, unknown> : {};
+  const streamRaw = obj.stream && typeof obj.stream === "object" ? obj.stream as Record<string, unknown> : {};
+  const retryEnabledEnv = process.env[ENV.UPSTREAM_RETRY_ENABLED];
+  return {
+    retry: {
+      enabled: retryEnabledEnv !== undefined
+        ? resolveBool(retryEnabledEnv, DEFAULTS.UPSTREAM_RETRY_ENABLED)
+        : resolveBool(retryRaw.enabled, DEFAULTS.UPSTREAM_RETRY_ENABLED),
+      maxAttempts: Math.min(
+        resolvePositiveInt(
+          retryRaw.maxAttempts ?? retryRaw.max_attempts ?? process.env[ENV.UPSTREAM_RETRY_MAX_ATTEMPTS],
+          DEFAULTS.UPSTREAM_RETRY_MAX_ATTEMPTS,
+          "upstream.retry.maxAttempts",
+        ),
+        MAX_UPSTREAM_RETRY_ATTEMPTS,
+      ),
+      baseDelayMs: resolveNonNegativeInt(
+        retryRaw.baseDelayMs ?? retryRaw.base_delay_ms ?? process.env[ENV.UPSTREAM_RETRY_BASE_DELAY_MS],
+        DEFAULTS.UPSTREAM_RETRY_BASE_DELAY_MS,
+        "upstream.retry.baseDelayMs",
+      ),
+      maxDelayMs: resolveNonNegativeInt(
+        retryRaw.maxDelayMs ?? retryRaw.max_delay_ms ?? process.env[ENV.UPSTREAM_RETRY_MAX_DELAY_MS],
+        DEFAULTS.UPSTREAM_RETRY_MAX_DELAY_MS,
+        "upstream.retry.maxDelayMs",
+      ),
+    },
+    stream: {
+      headerTimeoutMs: resolveNonNegativeInt(
+        streamRaw.headerTimeoutMs ?? streamRaw.header_timeout_ms ?? process.env[ENV.UPSTREAM_HEADER_TIMEOUT_MS],
+        DEFAULTS.UPSTREAM_HEADER_TIMEOUT_MS,
+        "upstream.stream.headerTimeoutMs",
+      ),
+      idleTimeoutMs: resolveNonNegativeInt(
+        streamRaw.idleTimeoutMs ?? streamRaw.idle_timeout_ms ?? process.env[ENV.UPSTREAM_IDLE_TIMEOUT_MS],
+        DEFAULTS.UPSTREAM_IDLE_TIMEOUT_MS,
+        "upstream.stream.idleTimeoutMs",
+      ),
+    },
   };
 }
 
