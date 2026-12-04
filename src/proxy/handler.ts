@@ -57,6 +57,8 @@ import { dumpPhase, dumpHeaders, dumpBody, dumpEnabled } from "./dump.js";
 import { StreamMetrics } from "./stream-metrics.js";
 import { inflateWithCap } from "./inflate.js";
 import { buildAnthropicMetadataUserId } from "./trace-headers.js";
+import { DEFAULT_STREAM_TIMEOUTS, startUpstreamHeaderTimer, withStreamWatchdog, UpstreamTimeoutError } from "./stream-watchdog.js";
+import { resolveRetryPolicy, retryUpstreamResponse } from "./upstream-retry.js";
 
 /** Options for the proxy handler. */
 export interface ProxyHandlerOptions {
@@ -106,6 +108,16 @@ export async function proxyRequest(
   const debug = opts.debug === true;
   const started = Date.now();
   const reqId = nextReqId();
+  // Upstream-side abort controller: carries client aborts AND watchdog
+  // timeouts, so a stalled socket is closed without touching the client signal.
+  const upstreamAbort = new AbortController();
+  if (clientReq.signal.aborted) {
+    upstreamAbort.abort(clientReq.signal.reason);
+  } else {
+    clientReq.signal.addEventListener("abort", () => upstreamAbort.abort(clientReq.signal.reason), { once: true });
+  }
+  const retryPolicy = resolveRetryPolicy(config.upstream?.retry);
+  const streamTimeouts = config.upstream?.stream ?? DEFAULT_STREAM_TIMEOUTS;
 
   let body: string | undefined;
   try {
@@ -339,7 +351,7 @@ export async function proxyRequest(
               headers: Object.fromEntries(outboundPairs),
               body: transformedBody ?? undefined,
             });
-        return sendUpstreamRequest(sendReq, outboundPairs, transformedBody, translateMode, useOrderedTransport, fetchImpl, clientReq.signal, hasCustomFetchImpl);
+        return sendUpstreamRequest(sendReq, outboundPairs, transformedBody, translateMode, useOrderedTransport, fetchImpl, upstreamAbort.signal, hasCustomFetchImpl);
       },
     });
   };
@@ -364,6 +376,7 @@ export async function proxyRequest(
   }
 
   let upstreamResp: Response;
+  const clearHeaderTimer = startUpstreamHeaderTimer(streamTimeouts.headerTimeoutMs, upstreamAbort);
   try {
     // Transient connect failures (DNS blip, TLS reset, Bun "Unable to
     // connect") happen a few times a day against the gateway. Retry the
@@ -401,9 +414,57 @@ export async function proxyRequest(
       },
     );
   } catch (err) {
+    if (upstreamAbort.signal.aborted && upstreamAbort.signal.reason instanceof UpstreamTimeoutError) {
+      if (debug) debugError(reqId, "upstream_timeout", (upstreamAbort.signal.reason as Error).message);
+      printRow(reqId, format, meta, 504, started, Date.now(), 0, 0, 0);
+      return errorResponse(504, "upstream_timeout", (upstreamAbort.signal.reason as Error).message);
+    }
     if (debug) debugError(reqId, "upstream_unreachable", (err as Error).message);
     printRow(reqId, format, meta, 502, started, Date.now(), 0, 0, 0);
     return errorResponse(502, "upstream_unreachable", (err as Error).message);
+  } finally {
+    clearHeaderTimer();
+  }
+
+  // Transient upstream statuses (408/409/429/5xx, plus server-hinted ones) are
+  // retried before any byte reaches the client. Each attempt re-dispatches a
+  // FRESH Request; body streams are single-use.
+  if (retryPolicy.enabled) {
+    try {
+      upstreamResp = await retryUpstreamResponse(upstreamResp, async () => {
+        const freshReq = highspeedCard
+          ? new Request(upstreamReq.url, {
+            method: upstreamReq.method,
+            headers: Object.fromEntries(upstreamHeaderPairs),
+            body: transformedBody ?? undefined,
+          })
+          : buildUpstreamRequest(clientReq, upstreamFormat, provider, cred, transformedBody, config.identity, config.plan, captchaHeaders, clientSession);
+        // Each retry attempt gets its own headers-phase budget.
+        const clearRetryTimer = startUpstreamHeaderTimer(streamTimeouts.headerTimeoutMs, upstreamAbort);
+        try {
+          return await dispatch(freshReq, upstreamHeaderPairs);
+        } finally {
+          clearRetryTimer();
+        }
+      }, {
+        policy: retryPolicy,
+        signal: upstreamAbort.signal,
+        isAborted: () => upstreamAbort.signal.aborted,
+        onRetry: ({ attempt, maxAttempts, delayMs, status }) => {
+          const message = `upstream ${status} — retry ${attempt}/${maxAttempts - 1} in ${delayMs}ms`;
+          if (debug) debugLine(reqId, message);
+          console.log(`${reqId} ${message}`);
+        },
+      });
+    } catch (err) {
+      if (upstreamAbort.signal.aborted && upstreamAbort.signal.reason instanceof UpstreamTimeoutError) {
+        printRow(reqId, format, meta, 504, started, Date.now(), 0, 0, 0);
+        return errorResponse(504, "upstream_timeout", (upstreamAbort.signal.reason as Error).message);
+      }
+      if (debug) debugError(reqId, "upstream_unreachable", (err as Error).message);
+      printRow(reqId, format, meta, 502, started, Date.now(), 0, 0, 0);
+      return errorResponse(502, "upstream_unreachable", (err as Error).message);
+    }
   }
   const headersAt = Date.now();
 
@@ -493,6 +554,20 @@ export async function proxyRequest(
     });
     if (!outcome.ok) return outcome.resp;
     upstreamResp = outcome.resp;
+  }
+
+  // Stall watchdog: a body that stops producing bytes (including before the
+  // first token) errors the client stream instead of hanging it forever.
+  if (streamTimeouts.idleTimeoutMs > 0 && upstreamResp.body && upstreamResp.status !== 204 && upstreamResp.status !== 304) {
+    const watched = withStreamWatchdog(upstreamResp.body, {
+      idleTimeoutMs: streamTimeouts.idleTimeoutMs,
+      onTimeout: () => upstreamAbort.abort(new UpstreamTimeoutError("stream")),
+    });
+    upstreamResp = new Response(watched, {
+      status: upstreamResp.status,
+      statusText: upstreamResp.statusText,
+      headers: upstreamResp.headers,
+    });
   }
 
   const isSSE = upstreamResp.headers.get("content-type")?.includes("text/event-stream") ?? false;
@@ -741,13 +816,7 @@ function passthroughResponse(
     "content-type",
     "content-encoding",
     "cache-control",
-    "x-request-id",
-    "anthropic-ratelimit-requests-limit",
-    "anthropic-ratelimit-requests-remaining",
-    "anthropic-ratelimit-requests-reset",
-    "anthropic-ratelimit-tokens-limit",
-    "anthropic-ratelimit-tokens-remaining",
-    "anthropic-ratelimit-tokens-reset",
+    ...UPSTREAM_THROTTLE_HEADERS,
   ];
 
   for (const h of forwardHeaders) {
@@ -992,7 +1061,7 @@ export function nextReqId(): string {
  * were transient gateway faults. The upstream body (Anthropic error JSON)
  * is forwarded verbatim with its content-type.
  */
-async function upstreamErrorPassthrough(
+export async function upstreamErrorPassthrough(
   reqId: string,
   format: Format,
   meta: RequestMeta,
@@ -1002,11 +1071,37 @@ async function upstreamErrorPassthrough(
 ): Promise<Response> {
   const errBody = await upstreamResp.text().catch(() => "");
   printRow(reqId, format, meta, upstreamResp.status, started, headersAt, 0, 0, 0);
-  return new Response(errBody, {
-    status: upstreamResp.status,
-    headers: { "content-type": upstreamResp.headers.get("content-type") ?? "application/json" },
-  });
+  // Preserve throttling hints so clients can back off instead of hammering the
+  // gateway (the official client reads retry-after / x-should-retry).
+  const headers = new Headers();
+  const contentType = upstreamResp.headers.get("content-type");
+  if (contentType) headers.set("content-type", contentType);
+  else headers.set("content-type", "application/json");
+  for (const name of UPSTREAM_THROTTLE_HEADERS) {
+    const value = upstreamResp.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return new Response(errBody, { status: upstreamResp.status, headers });
 }
+
+/**
+ * Throttling/attribution headers forwarded on both error passthrough and
+ * normal passthrough responses. One list so a new hint cannot be added to only
+ * one of the two paths.
+ */
+const UPSTREAM_THROTTLE_HEADERS = [
+  "retry-after",
+  "retry-after-ms",
+  "x-should-retry",
+  "x-request-id",
+  "request-id",
+  "anthropic-ratelimit-requests-limit",
+  "anthropic-ratelimit-requests-remaining",
+  "anthropic-ratelimit-requests-reset",
+  "anthropic-ratelimit-tokens-limit",
+  "anthropic-ratelimit-tokens-remaining",
+  "anthropic-ratelimit-tokens-reset",
+] as const;
 
 const DEBUG_BODY_PREVIEW = 200;
 // Captcha verify-param masked alongside credentials (issue #83); the
