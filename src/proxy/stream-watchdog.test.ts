@@ -44,6 +44,17 @@ describe("withStreamWatchdog", () => {
     const source = new ReadableStream<Uint8Array>({ start() {} });
     expect(withStreamWatchdog(source, { idleTimeoutMs: 0 })).toBe(source);
   });
+
+  it("cancels the source when the wrapped stream is cancelled", async () => {
+    let cancelled = false;
+    const source = new ReadableStream<Uint8Array>({
+      start() {},
+      cancel() { cancelled = true; },
+    });
+    const watched = withStreamWatchdog(source, { idleTimeoutMs: 1000 });
+    await watched.cancel("client gone");
+    expect(cancelled).toBe(true);
+  });
 });
 
 describe("startUpstreamHeaderTimer", () => {

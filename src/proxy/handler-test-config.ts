@@ -1,10 +1,18 @@
 import type { ProxyConfig } from "../config/types.js";
 
+export interface HandlerTestConfigOptions {
+  retryEnabled?: boolean;
+  maxAttempts?: number;
+  headerTimeoutMs?: number;
+  idleTimeoutMs?: number;
+}
+
 /**
  * One full ProxyConfig for handler tests. Keeping the fixture here means a new
  * required config field is added once instead of in every handler test.
  */
-export function makeHandlerTestConfig(retryEnabled = true): ProxyConfig {
+export function makeHandlerTestConfig(options: HandlerTestConfigOptions | boolean = {}): ProxyConfig {
+  const opts = typeof options === "boolean" ? { retryEnabled: options } : options;
   return {
     server: { port: 8080, host: "0.0.0.0" },
     auth: {},
@@ -27,8 +35,8 @@ export function makeHandlerTestConfig(retryEnabled = true): ProxyConfig {
     async: { enabled: false, origin: "https://zcode.z.ai", pollIntervalMs: 5000, keepAliveIntervalMs: 3000, maxWaitMs: 0, maxRetries: 3, settleTimeoutMs: 8000, controlTimeoutMs: 15000, defaultModel: "" },
     claim: { enabled: false, auto: false, origin: "https://zcode.z.ai", pollIntervalMs: 300000, cooldownMs: 600000, planId: "" },
     upstream: {
-      retry: { enabled: retryEnabled, maxAttempts: 2, baseDelayMs: 0, maxDelayMs: 10 },
-      stream: { headerTimeoutMs: 0, idleTimeoutMs: 0 },
+      retry: { enabled: opts.retryEnabled ?? true, maxAttempts: opts.maxAttempts ?? 2, baseDelayMs: 0, maxDelayMs: 10 },
+      stream: { headerTimeoutMs: opts.headerTimeoutMs ?? 0, idleTimeoutMs: opts.idleTimeoutMs ?? 0 },
     },
     logging: { level: "info" },
   };

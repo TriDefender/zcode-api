@@ -4,6 +4,7 @@ import {
   resolveRetryPolicy,
   retryDelayMs,
   retryUpstreamResponse,
+  sleepAbortable,
 } from "./upstream-retry.js";
 
 const POLICY = resolveRetryPolicy({ enabled: true, maxAttempts: 2, baseDelayMs: 1000, maxDelayMs: 5000 });
@@ -53,6 +54,11 @@ describe("retryDelayMs", () => {
     expect(retryDelayMs(resp(429, { "retry-after": "120" }), 1, POLICY, () => 0.5)).toBe(1000);
   });
 
+  it("ignores an unparseable or negative retry-after-ms", () => {
+    expect(retryDelayMs(resp(429, { "retry-after-ms": "abc" }), 1, POLICY, () => 0.5)).toBe(1000);
+    expect(retryDelayMs(resp(429, { "retry-after-ms": "-5" }), 1, POLICY, () => 0.5)).toBe(1000);
+  });
+
   it("treats scientific notation as a non-numeric hint", () => {
     expect(retryDelayMs(resp(429, { "retry-after": "1e3" }), 1, POLICY, () => 0.5)).toBe(1000);
   });
@@ -62,6 +68,26 @@ describe("retryDelayMs", () => {
     expect(retryDelayMs(resp(503), 1, POLICY, () => 0.5)).toBe(1000);
     expect(retryDelayMs(resp(503), 2, POLICY, () => 0.5)).toBe(2000);
     expect(retryDelayMs(resp(503), 5, POLICY, () => 0.5)).toBe(5000);
+  });
+});
+
+describe("sleepAbortable", () => {
+  it("resolves after the delay and for non-positive delays", async () => {
+    await sleepAbortable(0);
+    await sleepAbortable(5);
+  });
+
+  it("rejects when the signal is already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(sleepAbortable(1000, controller.signal)).rejects.toThrow("Aborted");
+  });
+
+  it("rejects promptly when aborted mid-sleep", async () => {
+    const controller = new AbortController();
+    const pending = sleepAbortable(1000, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toThrow("Aborted");
   });
 });
 
@@ -126,5 +152,25 @@ describe("retryUpstreamResponse", () => {
     });
     expect(calls).toBe(0);
     expect(out.status).toBe(503);
+  });
+
+  it("returns the response when the sleep rejects because the request aborted", async () => {
+    const controller = new AbortController();
+    const out = await retryUpstreamResponse(resp(503), async () => resp(200), {
+      policy: POLICY,
+      signal: controller.signal,
+      sleep: async () => {
+        controller.abort();
+        throw new DOMException("Aborted", "AbortError");
+      },
+    });
+    expect(out.status).toBe(503);
+  });
+
+  it("propagates a non-abort sleep failure", async () => {
+    await expect(retryUpstreamResponse(resp(503), async () => resp(200), {
+      policy: POLICY,
+      sleep: async () => { throw new Error("sleep failed"); },
+    })).rejects.toThrow("sleep failed");
   });
 });
