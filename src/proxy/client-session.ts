@@ -20,6 +20,8 @@ import type { ClientIdentityConfig } from "../config/types.js";
 
 export type ClientSessionSource = "none" | "explicit" | "lineage";
 export type ClientSessionAction = "off" | "observe" | "enforce";
+/** Official x-zcode-session-type enum (4.0.0 added `side_chat`). */
+export type ClientSessionType = "main" | "subagent" | "other" | "side_chat";
 
 export interface ClientSessionResult {
   source: ClientSessionSource;
@@ -28,7 +30,7 @@ export interface ClientSessionResult {
   sessionId?: string;
   upstreamSessionId?: string;
   /** Explicit x-zcode-session-type override (wins over sessionId-prefix derivation). */
-  sessionType?: "main" | "subagent" | "other";
+  sessionType?: ClientSessionType;
   requestId?: string;
   traceId?: string;
   queryId?: string;
@@ -51,6 +53,7 @@ interface ExplicitTraceContext {
   traceId?: string;
   queryId?: string;
   sessionId?: string;
+  sessionType?: ClientSessionType;
 }
 
 export interface ClientSessionResolver {
@@ -201,14 +204,20 @@ const SESSION_ID_HEADERS = [
   "helicone-session-id",
 ];
 
+const SESSION_TYPES: readonly ClientSessionType[] = ["main", "subagent", "other", "side_chat"];
+
 function requestTraceContext(req: Request, parsed: Record<string, unknown> | undefined): ExplicitTraceContext {
   const bodyTrace = metadataTrace(parsed);
+  const sessionType = req.headers.get("x-zcode-session-type")?.trim().toLowerCase();
   return {
     requestId: firstHeader(req.headers, ["x-request-id", "x-client-request-id"]) ?? bodyTrace.requestId,
     traceId: firstHeader(req.headers, ["x-zcode-trace-id"]) ?? bodyTrace.traceId,
     queryId: firstHeader(req.headers, ["x-query-id"]) ?? bodyTrace.queryId,
     sessionId: firstHeader(req.headers, SESSION_ID_HEADERS)
       ?? bodyTrace.sessionId,
+    ...(SESSION_TYPES.includes(sessionType as ClientSessionType)
+      ? { sessionType: sessionType as ClientSessionType }
+      : {}),
   };
 }
 
@@ -221,16 +230,18 @@ function explicitResult(trace: ExplicitTraceContext, config: ClientIdentityConfi
     ...(trace.traceId ? { traceId: trace.traceId } : {}),
     ...(trace.queryId ? { queryId: trace.queryId } : {}),
     ...(trace.sessionId ? { sessionId: trace.sessionId, upstreamSessionId: trace.sessionId } : {}),
+    ...(trace.sessionType ? { sessionType: trace.sessionType } : {}),
   };
 }
 
 function withTraceContext(session: ClientSessionResult, trace: ExplicitTraceContext): ClientSessionResult {
-  if (!trace.requestId && !trace.traceId && !trace.queryId) return session;
+  if (!trace.requestId && !trace.traceId && !trace.queryId && !trace.sessionType) return session;
   return {
     ...session,
     ...(trace.requestId ? { requestId: trace.requestId } : {}),
     ...(trace.traceId ? { traceId: trace.traceId } : {}),
     ...(trace.queryId ? { queryId: trace.queryId } : {}),
+    ...(trace.sessionType ? { sessionType: trace.sessionType } : {}),
   };
 }
 

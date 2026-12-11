@@ -6,6 +6,7 @@
  */
 import type { ProxyConfig } from "../config/types.js";
 import type { Format } from "../translator/types.js";
+import type { ClientSessionType } from "./client-session.js";
 import {
   defaultClientSessionResolver,
   type ClientSessionAction,
@@ -32,7 +33,7 @@ export interface SessionHeaderContext {
   sessionId?: string;
   upstreamSessionId?: string;
   /** Explicit x-zcode-session-type override (wins over sessionId-prefix derivation). */
-  sessionType?: "main" | "subagent" | "other";
+  sessionType?: ClientSessionType;
   requestId?: string;
   traceId?: string;
   queryId?: string;

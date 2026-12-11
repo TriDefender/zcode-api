@@ -168,6 +168,30 @@ function buildZCodeAuthorizationHeaders(zcodeJwt: string | undefined): Record<st
   return { [ZCODE_AUTHORIZATION_HEADER]: /^Bearer\s/i.test(value) ? value : `Bearer ${value}` };
 }
 
+/**
+ * Extract the api-key id the official agent-configs fetch sends as
+ * `x-api-key-id`: the prefix of a `{id}.{secret}` credential, or the
+ * `api_key` claim of a project-access JWT. Undefined for unparseable input.
+ */
+function credentialApiKeyId(credential: string): string | undefined {
+  const segments = credential.split(".");
+  if (segments.length === 3 && segments[1]) {
+    try {
+      const payload = JSON.parse(
+        Buffer.from(segments[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8"),
+      ) as { api_key?: unknown };
+      if (typeof payload.api_key === "string") return normalizePrintableHeaderValue(payload.api_key);
+    } catch {
+      // fall through to the {id}.{secret} form
+    }
+  }
+  const dot = credential.indexOf(".");
+  if (dot > 0 && dot === credential.lastIndexOf(".")) {
+    return normalizePrintableHeaderValue(credential.slice(0, dot));
+  }
+  return undefined;
+}
+
 export class EndpointRoutingService {
   private readonly configUrl: string;
   private readonly endpointOrigin: string;
@@ -263,7 +287,13 @@ export class EndpointRoutingService {
       Accept: "application/json",
     };
     const key = credential ?? this.credential?.();
-    if (key) headers["x-api-key"] = key;
+    if (key) {
+      headers["x-api-key"] = key;
+      // 4.0.0 builds the agent-configs headers with the api-key id as well
+      // (bundle `Pxa`: `{id}.{secret}` prefix, or the JWT `api_key` claim).
+      const apiKeyId = credentialApiKeyId(key);
+      if (apiKeyId) headers["x-api-key-id"] = apiKeyId;
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);

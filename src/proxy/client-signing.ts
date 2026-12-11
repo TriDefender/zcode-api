@@ -1,24 +1,23 @@
 /**
- * Client Request Signing V4 — mirrors the ZCode 3.12.3 `ClientRequestSigningV4Signer`
- * (bundle `XJe`; handshake `performHandshake`, business sign `sendSigned`, PoW `vQt`,
- * HMAC `hQt`). All four signed message templates join their fields with literal
- * NEWLINES (the bundle templates contain raw `\n` line breaks inside the template
- * literals — verified byte-exact 2026-09-18 by JSON.stringify'ing the raw bundle
- * slice; live-verified: `\n` handshake → 200 + privateCipher, space-joined → rejected):
- *   handshake HMAC   "get_sign_key\n{apiKeyId}\n{ts}\n{nonce}"
- *   business Ed25519 "{apiKeyId}\n{ts}\n{clientVersion}\n{sessionId}\n{nonce}"
- *   PoW challenge    sha256("{apiKeyId}\n{appId}\n{sessionId}\n{ts}") hex[:32]
- *   PoW answer       sha256("{challenge}\n{answer}")
- * Signatures are base64 (`_Qt`), never hex. WARNING for future bundle readers:
- * do not pre-process extraction output with newline-replacing display filters —
- * a 2026-09-18 session briefly "corrected" these to spaces that way.
+ * Client Request Signing V4 — mirrors the ZCode 4.2.0 `ClientRequestSigningV4Signer`
+ * (bundle `Pvt`; handshake `performHandshake`, business sign `sendSigned`, PoW
+ * `kwo`, HMAC `bwo`). All four signed message templates join their fields with a
+ * literal SPACE in 4.2.0 (3.15.1 used newlines; old newline vectors no longer
+ * apply):
+ *   handshake HMAC   "get_sign_key {apiKeyId} {ts} {nonce}"
+ *   business Ed25519 "{apiKeyId} {ts} {clientVersion} {sessionId} {nonce}"
+ *   PoW challenge    sha256("{apiKeyId} {appId} {sessionId} {ts}") hex[:32]
+ *   PoW answer       sha256("{challenge} {answer}")
+ * Signatures are base64, never hex. The 4.2.0 handshake also sends the raw
+ * credential as `Authorization` for both forms (no "Bearer " prefix on the
+ * project-access JWT).
  *
  * Per-request Ed25519 signatures + proof-of-work over coding-plan traffic.
  * Everything here is fail-open, matching the client: handshake failure →
  * unsigned; two consecutive 401 VERIFY_* rejections → permanent bypass for
  * that (origin, credential) pair.
  *
- * Enablement mirrors ZCode 3.15.1 (`_reverse/NOTEPAD.md` §B): the client no
+ * Enablement mirrors ZCode 4.2.0: the client no
  * longer probes `agent/configs` for `data.codingPlanSignature` — signing is a
  * static client-side rule (`TUs` requiresClientRequestSigning): coding-plan
  * credentials (individual/team/API-key) are always signed; start-plan,
@@ -92,7 +91,7 @@ export interface SignOutcome {
 }
 
 /**
- * Dual-form signing credential — mirrors 3.15.1 `FSr`
+ * Dual-form signing credential — mirrors 4.2.0 `UUr`
  * (parseClientSigningCredential):
  * - JWT (3 dot-separated segments): `apiKeyId = payload.api_key`,
  *   `secret = the whole JWT`, handshake body field `accessToken`
@@ -218,14 +217,14 @@ function hasLeadingZeroBits(bytes: Uint8Array, bits: number): boolean {
 
 async function createProofOfWork(apiKeyId: string, sessionId: string, ts: string, signal?: AbortSignal): Promise<string> {
   const seedDigest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", encodeUtf8(`${apiKeyId}\n${APP_ID}\n${sessionId}\n${ts}`)),
+    await crypto.subtle.digest("SHA-256", encodeUtf8(`${apiKeyId} ${APP_ID} ${sessionId} ${ts}`)),
   );
   const seed = bytesToHex(seedDigest).slice(0, 32);
   const nonce = randomHex(POW_NONCE_BYTES);
   for (let counter = 0; counter <= 4_294_967_295; counter++) {
     signal?.throwIfAborted();
     const candidate = `${nonce}${counter.toString(16).padStart(8, "0")}`;
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encodeUtf8(`${seed}\n${candidate}`)));
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encodeUtf8(`${seed} ${candidate}`)));
     if (hasLeadingZeroBits(digest, POW_BITS)) return candidate;
   }
   throw new Error("Unable to solve client request proof of work");
@@ -371,7 +370,7 @@ export class ClientSigningManager {
       pow = await createProofOfWork(parsedCred.apiKeyId, sessionId, ts);
       sig = await signBusinessMessage(
         privateKey,
-        `${parsedCred.apiKeyId}\n${ts}\n${appVersion}\n${sessionId}\n${nonce}`,
+        `${parsedCred.apiKeyId} ${ts} ${appVersion} ${sessionId} ${nonce}`,
       );
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
@@ -601,14 +600,14 @@ export class ClientSigningManager {
     const nonce = randomHex(NONCE_BYTES);
     const sig = await handshakeSignature(
       parsedCred.secret,
-      `${HANDSHAKE_METHOD}\n${parsedCred.apiKeyId}\n${ts}\n${nonce}`,
+      `${HANDSHAKE_METHOD} ${parsedCred.apiKeyId} ${ts} ${nonce}`,
     );
 
-    // accessToken form (project_access JWT): Bearer auth + accessToken body
-    // field, live-verified 2026-10-12; apiKey form keeps the bare
-    // `{id}.{secret}` auth and the full string as the apiKey body value.
+    // 4.2.0 sends the raw credential as Authorization for both forms. The
+    // body field switches to accessToken for a project_access JWT; the apiKey
+    // form carries the full `{id}.{secret}` value.
     const authHeader = parsedCred.handshakeField === "accessToken"
-      ? `Bearer ${parsedCred.secret}`
+      ? parsedCred.secret
       : `${parsedCred.apiKeyId}.${parsedCred.secret}`;
     const authValue = parsedCred.handshakeField === "accessToken"
       ? parsedCred.secret

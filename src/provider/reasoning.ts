@@ -1,14 +1,13 @@
 /**
  * GLM-5.3 / GLM-5.4 family reasoning-effort contract.
  *
- * 2026-11-23: GLM-5.4 joined the family — the official provider config
- * (zcode-builtin rev 47, server-side hot update; the desktop bundle stayed at
- * 4.0.0) routes GLM-5.4 onto the generic `glm[^/]*` model rule: 1M context /
- * 128K max output / `reasoningLevel: ["low","high","max"]` / image+video+pdf
- * input — the SAME three-level effort contract as GLM-5.3 (whose dedicated
- * `glm-5\.3` rule carries identical values). The rev also narrowed the old
- * catch-all `.*glm-5.*` (200K/64K, disabled|enabled) to bare `glm-5` + dated
- * suffixes precisely so it no longer swallows 5.4.
+ * 2026-12-11: GLM-5.4 and the 5.3 family share the same three-level effort
+ * contract. The ZCode 4.2.0 provider config (zcode-builtin rev 53) routes
+ * them onto `reasoningLevel: ["low","high","max"]` / 128K max output, with
+ * the `glm-5\.4.*` and `glm-5\.3` overrides lowering contextWindow to 500K.
+ * The rev also narrowed the old catch-all `.*glm-5.*` (200K/64K,
+ * disabled|enabled) to bare `glm-5` + dated suffixes precisely so it no
+ * longer swallows 5.4.
  *
  * The 5.4 membership mirrors the official rule AND is live-verified for the
  * effort channel (coding-plan, 2026-11-25): glm-5.4 output grew monotonically

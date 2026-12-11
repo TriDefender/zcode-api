@@ -383,8 +383,8 @@ describe("route handler exports", () => {
     expect(body.models.map((m) => m.slug)).toEqual(["glm-5.3-flash"]);
     const flash = body.models.find((m) => m.slug === "glm-5.3-flash");
     expect(flash).toBeDefined();
-    expect(flash!.context_window).toBe(1_000_000);
-    expect(flash!.max_context_window).toBe(1_000_000);
+    expect(flash!.context_window).toBe(500_000);
+    expect(flash!.max_context_window).toBe(500_000);
     expect(flash!.max_tokens).toBe(128_000);
     expect(flash!.visibility).toBe("list");
     expect(flash!.input_modalities).toEqual(["text", "image"]);

@@ -398,4 +398,70 @@ describe("3.16.3 configs.captcha request-verification switch", () => {
     expect(requiresClaimCaptcha({ skipModelRequest: true })).toBeFalse();
     expect(requiresClaimCaptcha({ enabled: false, skipModelRequest: true })).toBeFalse();
   });
+
+  it("sends x-api-key-id for an id.secret credential", async () => {
+    const seen: Array<string | null> = [];
+    const svc = new EndpointRoutingService({
+      identity,
+      fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+        seen.push(new Headers(init?.headers).get("x-api-key-id"));
+        return new Response(JSON.stringify({ code: 0, data: { proxyEndpoint: { mapping: [] } } }), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    await svc.resolve(ZAI_ANTHROPIC, "kid_123.secret_456");
+    expect(seen[0]).toBe("kid_123");
+  });
+
+  it("uses the api_key claim for a project-access JWT", async () => {
+    const jwt = `header.${Buffer.from(JSON.stringify({ api_key: "kid_jwt" })).toString("base64url")}.sig`;
+    const seen: Array<string | null> = [];
+    const svc = new EndpointRoutingService({
+      identity,
+      fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+        seen.push(new Headers(init?.headers).get("x-api-key-id"));
+        return new Response(JSON.stringify({ code: 0, data: { proxyEndpoint: { mapping: [] } } }), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    await svc.resolve(ZAI_ANTHROPIC, jwt);
+    expect(seen[0]).toBe("kid_jwt");
+  });
+
+  it("omits x-api-key-id for an unparseable credential", async () => {
+    const seen: Array<string | null> = [];
+    const svc = new EndpointRoutingService({
+      identity,
+      fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+        seen.push(new Headers(init?.headers).get("x-api-key-id"));
+        return new Response(JSON.stringify({ code: 0, data: { proxyEndpoint: { mapping: [] } } }), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    await svc.resolve(ZAI_ANTHROPIC, "plain-key-without-separator");
+    expect(seen[0]).toBeNull();
+  });
+
+  it("reports whether a successful snapshot has been fetched", async () => {
+    const svc = new EndpointRoutingService({
+      identity,
+      fetchImpl: okConfigFetch(JSON.stringify({
+        code: 0,
+        data: { proxyEndpoint: { mapping: [] } },
+      })),
+    });
+    expect(svc.hasSnapshot()).toBe(false);
+    await svc.resolve(ZAI_ANTHROPIC);
+    expect(svc.hasSnapshot()).toBe(true);
+  });
+
+  it("omits x-api-key-id when a JWT payload cannot be decoded", async () => {
+    const seen: Array<string | null> = [];
+    const svc = new EndpointRoutingService({
+      identity,
+      fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+        seen.push(new Headers(init?.headers).get("x-api-key-id"));
+        return new Response(JSON.stringify({ code: 0, data: { proxyEndpoint: { mapping: [] } } }), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    await svc.resolve(ZAI_ANTHROPIC, "a.%%%.c");
+    expect(seen[0]).toBeNull();
+  });
 });

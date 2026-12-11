@@ -87,7 +87,7 @@ function signingFetchFixture(fixture: HandshakeFixture, calls: MockCalls): typeo
 }
 
 describe("ClientSigningManager.sign", () => {
-  it("signs a coding-plan request (3.15.1 static rule — no agent/configs gate) with a verifiable Ed25519 signature and proof of work", async () => {
+  it("signs a coding-plan request (4.2.0 static rule — no agent/configs gate) with a verifiable Ed25519 signature and proof of work", async () => {
     const fixture = await buildHandshakeFixture();
     const calls: MockCalls = { handshakes: [] };
     const manager = new ClientSigningManager({ fetchImpl: signingFetchFixture(fixture, calls) });
@@ -101,33 +101,32 @@ describe("ClientSigningManager.sign", () => {
     expect(pair(signed, "X-Client-Nonce")).toMatch(/^[0-9a-f]{32}$/);
     expect(pair(signed, "X-Client-Ts")).toMatch(/^\d+$/);
 
-    // handshake body: sig = base64(HMAC(HKDF(secret, getSignKey_hmac), "get_sign_key\n{apiKeyId}\n{ts}\n{nonce}"))
-    // (3.12.3 bundle `XJe.performHandshake`: newline-joined fields — raw \n inside the
-    // template literal — base64 output; live-verified 2026-09-18, space-join is rejected)
+    // handshake body: sig = base64(HMAC(HKDF(secret, getSignKey_hmac), "get_sign_key {apiKeyId} {ts} {nonce}"))
+    // (4.2.0 bundle `Pvt.performHandshake`: space-joined fields, base64 output)
     const hs = calls.handshakes[0];
     expect(hs.body.apiKey).toBe(CRED);
     expect(hs.auth).toBe(CRED);
     const nonce = String(hs.body.nonce);
     const expectedMac = createHmac("sha256", Buffer.from(hkdf(API_KEY_SECRET, "getSignKey_hmac")))
-      .update(`get_sign_key\n${API_KEY_ID}\n${String(hs.body.ts)}\n${nonce}`)
+      .update(`get_sign_key ${API_KEY_ID} ${String(hs.body.ts)} ${nonce}`)
       .digest("base64");
     expect(hs.body.sig).toBe(expectedMac);
 
     // business signature verifies with the handshake public key
-    // (bundle `sendSigned`: "{apiKeyId}\n{ts}\n{clientVersion}\n{sessionId}\n{nonce}")
+    // (4.2.0 `sendSigned`: "{apiKeyId} {ts} {clientVersion} {sessionId} {nonce}")
     const verifyKey = await crypto.subtle.importKey("raw", fixture.publicKeyRaw, "Ed25519", false, ["verify"]);
-    const message = `${API_KEY_ID}\n${pair(signed, "X-Client-Ts")}\n3.8.1\nsess-123\n${pair(signed, "X-Client-Nonce")}`;
+    const message = `${API_KEY_ID} ${pair(signed, "X-Client-Ts")} 3.8.1 sess-123 ${pair(signed, "X-Client-Nonce")}`;
     const sigBytes = Uint8Array.from(atob(pair(signed, "X-Client-Sig")!), (ch) => ch.charCodeAt(0));
     const verified = await crypto.subtle.verify("Ed25519", verifyKey, sigBytes, new TextEncoder().encode(message));
     expect(verified).toBeTrue();
 
     // proof of work: 32 hex chars, digest has 8 leading zero bits under the recomputed seed
-    // (bundle `vQt`: newline-joined challenge "{apiKeyId}\n{appId}\n{sessionId}\n{ts}" and answer hash "{seed}\n{answer}")
+    // (4.2.0 `kwo`: space-joined challenge "{apiKeyId} {appId} {sessionId} {ts}" and answer hash "{seed} {answer}")
     const pow = pair(signed, "X-Client-Pow")!;
     expect(pow).toMatch(/^[0-9a-f]{32}$/);
-    const seedDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${API_KEY_ID}\nzcode\nsess-123\n${pair(signed, "X-Client-Ts")}`));
+    const seedDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${API_KEY_ID} zcode sess-123 ${pair(signed, "X-Client-Ts")}`));
     const seed = Buffer.from(seedDigest).toString("hex").slice(0, 32);
-    const powDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${seed}\n${pow}`)));
+    const powDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${seed} ${pow}`)));
     expect(powDigest.byteLength).toBe(32);
     expect(powDigest[0]).toBe(0);
   });
@@ -376,7 +375,7 @@ const JWT_CRED = makeProjectJwt("testkey", Math.floor(Date.now() / 1000) + 3600)
 const JWT_URL = "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions";
 
 describe("project-access JWT signing form (bigmodel OAuth)", () => {
-  it("parses the JWT form: apiKeyId from the api_key claim, handshake body field accessToken, Bearer auth", async () => {
+  it("parses the JWT form: apiKeyId from the api_key claim, handshake body field accessToken, raw auth", async () => {
     // privateCipher must be encrypted under the JWT (the signing secret), AAD = api_key claim
     const fixture = await buildHandshakeFixture(JWT_CRED, "testkey");
     const calls: MockCalls = { handshakes: [] };
@@ -399,10 +398,10 @@ describe("project-access JWT signing form (bigmodel OAuth)", () => {
     const signed = await manager.sign(JWT_URL, BASE_PAIRS, { credential: JWT_CRED, appVersion: "3.8.1" });
     expect(pair(signed, "X-Client-Sig")).toBeDefined();
     const hs = calls.handshakes[0]!;
-    // FSr semantics: body field switches to accessToken, auth = Bearer JWT
+    // 4.2.0 semantics: body field switches to accessToken, auth = raw JWT
     expect(Object.keys(hs.body)).toContain("accessToken");
     expect(hs.body.accessToken).toBe(JWT_CRED);
-    expect(hs.auth).toBe(`Bearer ${JWT_CRED}`);
+    expect(hs.auth).toBe(JWT_CRED);
     expect(hs.body.nonce).toMatch(/^[0-9a-f]{32}$/);
   });
 
@@ -426,7 +425,7 @@ describe("project-access JWT signing form (bigmodel OAuth)", () => {
           mintUrls.push(url); mintAuths.push(auth);
           // Bearer form on access_tokens
           expect(auth).toBe(`Bearer ${OAUTH}`);
-          expect(JSON.parse(String(init?.body))).toEqual({ clientType: "zcode", clientVersion: "4.0.0" });
+          expect(JSON.parse(String(init?.body))).toEqual({ clientType: "zcode", clientVersion: "4.2.0" });
           return new Response(JSON.stringify({ code: 200, data: { accessToken: mintedJwt } }), { status: 200 });
         }
         if (url.endsWith("/api/paas/c1f3a7e2/v2/client")) {

@@ -582,7 +582,7 @@ describe("translateRequestOpenAIToAnthropic", () => {
       expect(result.thinking).toEqual({ type: "enabled", budget_tokens: 16_000 });
     });
 
-    it("glm-5.4: reasoning_effort:'high' sets BOTH fields — the 5.4 family shares the 5.3 contract (rev 47)", () => {
+    it("glm-5.4: reasoning_effort:'high' sets BOTH fields — the 5.4 family shares the 5.3 contract (rev 53)", () => {
       const req: OpenAIChatRequest = { model: "glm-5.4", messages: [{ role: "user", content: "hi" }], reasoning_effort: "high" };
       const out = translateRequestOpenAIToAnthropic(req);
       expect(out.thinking).toEqual({ type: "enabled", budget_tokens: 16_000 });
