@@ -535,7 +535,7 @@ identity:
   refererOrigin: "https://example.com"
 `);
     const cfg = loadConfig(path);
-    expect(cfg.identity.appVersion).toBe("4.0.0");
+    expect(cfg.identity.appVersion).toBe("4.2.0");
     expect(cfg.identity.sourceTitle).toBe("electron");
     expect(cfg.identity.refererOrigin).toBe("https://example.com");
   });
