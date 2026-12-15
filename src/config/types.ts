@@ -33,6 +33,7 @@ interface AuthConfig {
  */
 export interface ProxyIdentity {
   appVersion: string;
+  /** Legacy field retained for compatibility; desktop headers are fixed to Z Code@electron. */
   sourceTitle: string;
   refererOrigin: string;
   /**

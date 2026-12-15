@@ -154,6 +154,8 @@ logging:
     expect(cfg.logging.level).toBe("info");
     expect(cfg.providers.zai.anthropicBase).toBe("https://api.z.ai/api/anthropic");
     expect(cfg.providers.zai_cn.openaiBase).toBe("https://open.bigmodel.cn/api/coding/paas/v4");
+    expect(cfg.identity.sourceTitle).toBe("electron");
+    expect(cfg.identity.refererOrigin).toBe("https://zcode.z.ai");
     expect(cfg.clientIdentity).toEqual({ mode: "enforce", ttlSeconds: 900, maxSessions: 1024 });
     expect(cfg.responses).toEqual({ enabled: true, storeMaxEntries: 1000, storeTtlMs: 86400000 });
     expect(cfg.mcp).toEqual({ enabled: true, webSearch: true, webReader: false, zread: false, gateway: { enabled: true, upstreamOrigin: "https://zcode.z.ai" } });
@@ -527,11 +529,11 @@ models:
     expect(cfg.models).toContain("glm-4.6");
   });
 
-  it("identity: appVersion is code-pinned (3.16.3), sourceTitle/refererOrigin overridable", () => {
+  it("identity: appVersion is code-pinned, legacy sourceTitle is ignored (always electron), refererOrigin overridable", () => {
     const path = writeYaml(`
 identity:
   appVersion: "9.9.9"
-  sourceTitle: "electron"
+  sourceTitle: "cli"
   refererOrigin: "https://example.com"
 `);
     const cfg = loadConfig(path);

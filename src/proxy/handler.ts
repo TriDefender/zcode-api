@@ -16,7 +16,7 @@ import type { Format } from "../translator/types.js";
 import type { ProxyConfig } from "../config/types.js";
 import type { AuthManager } from "../auth/manager.js";
 import { getProvider } from "../provider/providers.js";
-import { buildUpstreamHeaderPairs, buildUpstreamRequest, type UpstreamHeaderPair } from "./upstream.js";
+import { buildUpstreamHeaderPairs, buildUpstreamRequest, type UpstreamClientSession, type UpstreamHeaderPair } from "./upstream.js";
 import { getDefaultEndpointRouting, type EndpointRoutingService } from "./endpoint-routing.js";
 import { getDefaultClientSigning, sendWithClientSigning, type ClientSigningManager } from "./client-signing.js";
 import {
@@ -57,6 +57,7 @@ import { dumpPhase, dumpHeaders, dumpBody, dumpEnabled } from "./dump.js";
 import { StreamMetrics } from "./stream-metrics.js";
 import { inflateWithCap } from "./inflate.js";
 import { buildAnthropicMetadataUserId } from "./trace-headers.js";
+import { resolveUpstreamAttribution } from "./attribution.js";
 
 /** Options for the proxy handler. */
 export interface ProxyHandlerOptions {
@@ -173,11 +174,18 @@ export async function proxyRequest(
   // canonical 身份（hash 谱系/任务身份与上游会话对齐，而非客户端方言）。
   // （2026-10-24 网关规则再变，issue #71：不再因客户端 system 强制 subagent
   // 会话身份——custom 两块形态已全灭，客户端 system 走默认三块 + main。）
-  let clientSession = resolveSessionContext({ clientReq, body: upstreamBody, traceBody: body, upstreamFormat, model: meta.model, config });
+  const clientSession = resolveSessionContext({ clientReq, body: upstreamBody, traceBody: body, upstreamFormat, model: meta.model, config });
   if (debug && clientSession) {
     const shortSession = clientSession.sessionId ? clientSession.sessionId.slice(0, 10) : "-";
     debugLine(reqId, `clientIdentity source=${clientSession.source} action=${clientSession.action} confidence=${clientSession.confidence.toFixed(2)} session=${shortSession}`);
   }
+  // 4.2.0 attribution inputs (query-source/session-features/anomaly-guard):
+  // inbound ZCode headers are authoritative when present, otherwise derive
+  // session features from the translated Anthropic tool history (PVo/RVo).
+  const headerSession: UpstreamClientSession = {
+    ...(clientSession ?? { source: "none" as const, action: "off" as const, confidence: 0 }),
+    ...resolveUpstreamAttribution(clientReq),
+  };
 
   // Bundle `E2e` fires for EVERY anthropic-kind request (both plans) — the
   // injected user_id is the device/session blob, never the account uuid.
@@ -256,12 +264,12 @@ export async function proxyRequest(
   }
 
   const useOrderedTransport = shouldUseOrderedTransport(clientSession, hasCustomFetchImpl);
-  let upstreamHeaderPairs = buildUpstreamHeaderPairs(clientReq, upstreamFormat, cred, config.identity, config.plan, captchaHeaders, clientSession);
+  let upstreamHeaderPairs = buildUpstreamHeaderPairs(clientReq, upstreamFormat, cred, config.identity, config.plan, captchaHeaders, headerSession);
   if (highspeedCard && highspeedAuth) {
     highspeedOrigPairs = upstreamHeaderPairs;
     upstreamHeaderPairs = applyHighspeedCardHeaders(upstreamHeaderPairs, highspeedCard, highspeedAuth);
   }
-  let upstreamReq = buildUpstreamRequest(clientReq, upstreamFormat, provider, cred, transformedBody, config.identity, config.plan, captchaHeaders, clientSession);
+  let upstreamReq = buildUpstreamRequest(clientReq, upstreamFormat, provider, cred, transformedBody, config.identity, config.plan, captchaHeaders, headerSession);
   if (highspeedCard && highspeedAuth) {
     // dispatch reuses the pre-built Request whenever the signer returns the
     // pairs unchanged (unsigned path) — rebuild it from the swapped pairs so
@@ -389,7 +397,7 @@ export async function proxyRequest(
               headers: Object.fromEntries(upstreamHeaderPairs),
               body: transformedBody ?? undefined,
             })
-            : buildUpstreamRequest(clientReq, upstreamFormat, provider, cred, transformedBody, config.identity, config.plan, captchaHeaders, clientSession);
+            : buildUpstreamRequest(clientReq, upstreamFormat, provider, cred, transformedBody, config.identity, config.plan, captchaHeaders, headerSession);
         return dispatch(currentReq, upstreamHeaderPairs);
       },
       {
@@ -442,7 +450,7 @@ export async function proxyRequest(
       ? capOrderedAcceptEncoding(highspeedOrigPairs)
       : highspeedOrigPairs;
     signer = opts.clientSigning !== undefined ? opts.clientSigning : getDefaultClientSigning(config);
-    const fallbackReq = buildUpstreamRequest(clientReq, upstreamFormat, provider, cred, transformedBody, config.identity, config.plan, captchaHeaders, clientSession);
+    const fallbackReq = buildUpstreamRequest(clientReq, upstreamFormat, provider, cred, transformedBody, config.identity, config.plan, captchaHeaders, headerSession);
     try {
       upstreamResp = await dispatch(fallbackReq, upstreamHeaderPairs);
     } catch (err) {
@@ -470,11 +478,11 @@ export async function proxyRequest(
       debug: debug ? (message) => debugLine(reqId, message) : undefined,
       solveAndRetry: (retryHeaders) => {
         console.log(`${reqId} captcha re-solved (token ${retryHeaders[captcha.RETRY_HEADERS.PARAM].length} chars), retrying...`);
-        upstreamHeaderPairs = buildUpstreamHeaderPairs(clientReq, upstreamFormat, cred, config.identity, config.plan, retryHeaders, clientSession);
+        upstreamHeaderPairs = buildUpstreamHeaderPairs(clientReq, upstreamFormat, cred, config.identity, config.plan, retryHeaders, headerSession);
         if (useOrderedTransport && translateMode) {
           upstreamHeaderPairs = capOrderedAcceptEncoding(upstreamHeaderPairs);
         }
-        upstreamReq = buildUpstreamRequest(clientReq, upstreamFormat, provider, cred, transformedBody, config.identity, config.plan, retryHeaders, clientSession);
+        upstreamReq = buildUpstreamRequest(clientReq, upstreamFormat, provider, cred, transformedBody, config.identity, config.plan, retryHeaders, headerSession);
         return dispatch(upstreamReq, upstreamHeaderPairs).then((resp) => {
           if (debug) debugLine(reqId, `← retry ${resp.status} ${resp.statusText}`);
           return resp;

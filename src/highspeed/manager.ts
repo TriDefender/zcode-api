@@ -31,8 +31,8 @@ import { credentialString } from "../auth/types.js";
 import { warmHighspeedProviderConfig, type HighspeedFamily } from "./provider-config.js";
 
 const DRAW_PATH = "/api/v1/highspeed/draw";
-/** Measured admitted-draw tail reaches ~5.6s (2026-10-14 probe); official transport timeout is 20s. */
-const DRAW_TIMEOUT_MS = 10_000;
+/** Official createHighspeedHttpTransport default requestTimeoutMs HQe=20e3. */
+const DRAW_TIMEOUT_MS = 20_000;
 /** Heartbeat cadence of the draw loop ≈ measured token-bucket refill (1/s). */
 const DRAW_RETRY_MS = 1_000;
 /** Stop drawing this long after the last eligible request (idle self-extinguish). */
@@ -91,7 +91,6 @@ interface LatestDrawRequest {
 export class HighspeedManager {
   private readonly origin: string;
   private readonly models: string[];
-  private readonly deviceMid: string | undefined;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
   /** Heartbeat interval — production default 1s; tests inject small values. */
@@ -121,9 +120,7 @@ export class HighspeedManager {
   constructor(opts: {
     origin: string;
     models: string[];
-    /** Injected as X-Device-Mid (deliberate deviation, activity compatibility).
-     * Historical 3001 observations also included unsupported models (flash);
-     * the code alone does not establish that device identity is missing. */
+    /** Accepted for config compatibility; official draw transport sends no X-Device-Mid. */
     deviceMid?: string;
     fetchImpl?: typeof fetch;
     now?: () => number;
@@ -132,7 +129,6 @@ export class HighspeedManager {
   }) {
     this.origin = opts.origin.replace(/\/+$/u, "");
     this.models = opts.models.map((m) => m.trim().toLowerCase()).filter(Boolean);
-    this.deviceMid = opts.deviceMid?.trim() || undefined;
     this.fetchImpl = opts.fetchImpl ?? fetch;
     this.now = opts.now ?? Date.now;
     this.retryMs = opts.retryMs ?? DRAW_RETRY_MS;
@@ -333,22 +329,24 @@ export class HighspeedManager {
     let status = 0;
     let body: DrawResponseBody | null = null;
     try {
+      // Official HighspeedHttpTransport (IT): Headers({content-type, ...CT})
+      // + withRequestIdHeader (kd) auto x-request-id; personal-only target type.
+      const headers = new Headers({ "content-type": "application/json" });
+      for (const [name, value] of Object.entries(buildHighspeedCodingPlanAuthHeaders({
+        zcodeJwt: auth.jwt,
+        codingPlanAuthorization: auth.codingPlanAuth,
+      }))) {
+        headers.set(name, value);
+      }
+      headers.set("x-request-id", randomUUID());
       const resp = await this.fetchImpl(`${this.origin}${DRAW_PATH}`, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "Authorization": auth.jwt.startsWith("Bearer ") ? auth.jwt : `Bearer ${auth.jwt}`,
-          "X-Bigmodel-Authorization": `Bearer ${auth.codingPlanAuth}`,
-          "Bigmodel-Target-Type": "PERSONAL",
-          "x-request-id": randomUUID(),
-          ...(this.deviceMid ? { "X-Device-Mid": this.deviceMid } : {}),
-        },
+        headers,
         body: JSON.stringify({
           task_id: taskId,
           provider: `builtin:${auth.family}-coding-plan`,
           model,
         }),
-        redirect: "manual",
         signal: controller.signal,
       });
       status = resp.status;
@@ -451,14 +449,13 @@ export function getDefaultHighspeedManager(config: {
 }): HighspeedManager | null {
   if (!config.highspeed.enabled) return null;
   void warmHighspeedProviderConfig({ origin: config.highspeed.origin, appVersion: config.identity.appVersion });
-  const key = `${config.highspeed.origin}\n${config.highspeed.models.join(",")}\n${config.identity.deviceMid}`;
+  const key = `${config.highspeed.origin}\n${config.highspeed.models.join(",")}`;
   if (!defaultManager || key !== defaultManagerKey) {
     defaultManager?.stop();
     if (defaultManager) liveManagers.delete(defaultManager);
     defaultManager = new HighspeedManager({
       origin: config.highspeed.origin,
       models: config.highspeed.models,
-      deviceMid: config.identity.deviceMid,
       // State transitions (drawn / miss / cooldown / dropped / idle-stopped) are
       // otherwise silent in production — surface each once per kind.
       onEvent: (message) => console.log(`client-${message}`),
@@ -505,32 +502,80 @@ export function highspeedLlmUrlFromBase(baseUrl: string): string {
 }
 
 /**
+ * Official buildHighspeedCodingPlanAuthHeaders (host CT, personal-only
+ * projection): trimmed credentials, case-insensitive Bearer prefix
+ * normalization, and a non-empty guard for both credentials. We intentionally
+ * never emit TEAM / Bigmodel-Organization / Bigmodel-Project (proxy personal
+ * accounts only).
+ */
+export function buildHighspeedCodingPlanAuthHeaders(auth: {
+  zcodeJwt: string;
+  codingPlanAuthorization: string;
+}): Record<string, string> {
+  const zcodeJwt = auth.zcodeJwt.trim();
+  const codingPlanAuthorization = auth.codingPlanAuthorization.trim();
+  if (!zcodeJwt) throw new Error("highspeed request requires zcode jwt");
+  if (!codingPlanAuthorization) throw new Error("highspeed request requires Coding Plan jwt");
+  return {
+    Authorization: /^Bearer\s/i.test(zcodeJwt) ? zcodeJwt : `Bearer ${zcodeJwt}`,
+    "X-Bigmodel-Authorization": /^Bearer\s/i.test(codingPlanAuthorization)
+      ? codingPlanAuthorization
+      : `Bearer ${codingPlanAuthorization}`,
+    "Bigmodel-Target-Type": "PERSONAL",
+  };
+}
+
+const ATTRIBUTION_HEADER_NAMES = new Set([
+  "x-request-id",
+  "x-zcode-session-type",
+  "x-zcode-trace-id",
+  "x-query-id",
+  "x-zcode-query-source",
+  "x-zcode-session-features",
+  "x-zcode-anomaly-guard",
+  "x-session-id",
+  "x-opencode-session",
+]);
+
+const CARD_OWNED_HEADER_NAMES = new Set([
+  "authorization",
+  "x-api-key",
+  "x-bigmodel-authorization",
+  "bigmodel-target-type",
+  "x-highspeed-card-id",
+]);
+
+/**
  * Apply the official highspeed auth shape to upstream header pairs
- * (`buildHighspeedTurnExecution` requestAuth): the coding-plan dual
- * `x-api-key`/`Authorization` values are replaced by the zcode JWT, and the
- * coding-plan / card headers are appended.
+ * (`buildHighspeedTurnExecution` requestAuth): strip the coding-plan dual
+ * `x-api-key`/`Authorization` values, move the zcode JWT into the
+ * SDK/card block, and keep attribution (K1o) last.
  */
 export function applyHighspeedCardHeaders(
   pairs: UpstreamHeaderPair[],
   card: HighspeedCard,
   auth: HighspeedAuth,
 ): UpstreamHeaderPair[] {
-  const bare = auth.jwt.startsWith("Bearer ") ? auth.jwt.slice(7).trim() : auth.jwt;
+  const bare = auth.jwt.trim().replace(/^Bearer\s+/i, "");
   const bearer = `Bearer ${bare}`;
-  const swapped = pairs.map(([name, value]): UpstreamHeaderPair => {
-    const lower = name.toLowerCase();
-    // official requestAuth: apiKey slot (SDK x-api-key) carries the bare JWT,
-    // the Authorization header carries the Bearer form
-    if (lower === "x-api-key") return [name, bare];
-    if (lower === "authorization") return [name, bearer];
-    return [name, value];
-  });
-  return [
-    ...swapped,
-    ["X-Bigmodel-Authorization", `Bearer ${auth.codingPlanAuth}`],
+  // Official composition for the JWT requestAuth:
+  //   anthropic-version, x-api-key(bare JWT), identity headers, then the
+  //   requestAuth header block (Authorization, X-Bigmodel-Authorization,
+  //   Bigmodel-Target-Type, X-Highspeed-Card-ID), then attribution (K1o).
+  const kept = pairs.filter(([name]) => !CARD_OWNED_HEADER_NAMES.has(name.toLowerCase()));
+  const out = [...kept];
+  const anthropicVersionIndex = out.findIndex(([name]) => name.toLowerCase() === "anthropic-version");
+  out.splice(anthropicVersionIndex >= 0 ? anthropicVersionIndex + 1 : 0, 0, ["x-api-key", bare]);
+  const attributionIndex = out.findIndex(([name]) => ATTRIBUTION_HEADER_NAMES.has(name.toLowerCase()));
+  const insertAt = attributionIndex < 0 ? out.length : attributionIndex;
+  const cardHeaders: UpstreamHeaderPair[] = [
+    ["authorization", bearer],
+    ["X-Bigmodel-Authorization", `Bearer ${auth.codingPlanAuth.trim().replace(/^Bearer\s+/i, "")}`],
     ["Bigmodel-Target-Type", "PERSONAL"],
     ["X-Highspeed-Card-ID", card.cardId],
   ];
+  out.splice(insertAt, 0, ...cardHeaders);
+  return out;
 }
 
 /**

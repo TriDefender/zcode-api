@@ -21,7 +21,7 @@ import { transformRequestBody } from "./body-transformer.js";
 import { getProvider } from "../provider/providers.js";
 import type { ProxyConfig } from "../config/types.js";
 import type { AuthManager } from "../auth/manager.js";
-import { buildUpstreamRequest, buildUpstreamHeaderPairs, type UpstreamHeaderPair } from "./upstream.js";
+import { buildUpstreamRequest, buildUpstreamHeaderPairs, type UpstreamClientSession, type UpstreamHeaderPair } from "./upstream.js";
 import { isCaptchaChallenged, retryOnCaptchaChallenge, resolveCaptchaAcquireBudgetMs, acquireCaptchaWithRetry, type CaptchaModuleLike } from "./captcha-retry.js";
 
 // Lazy, runtime-gated module load (exception to the static-import rule, same
@@ -48,6 +48,7 @@ import {
 } from "../highspeed/manager.js";
 import { resolvedHighspeedLlmUrl } from "../highspeed/provider-config.js";
 import { buildAnthropicMetadataUserId } from "./trace-headers.js";
+import { resolveUpstreamAttribution } from "./attribution.js";
 import { credentialString } from "../auth/types.js";
 import { translateRequestOpenAIToAnthropic, translateResponseAnthropicToOpenAI } from "../translator/openai-to-anthropic.js";
 import { anthropicSseToOpenaiSse, AnthropicStreamError } from "../translator/sse-translator.js";
@@ -214,6 +215,10 @@ export async function handleResponses(
   // anthropic 侧计算，同一逻辑对话与 /v1/messages 得到同构的会话身份——
   // trace 头、metadata.user_id 与 highspeed task_id 共用该结果。
   const clientSession = resolveSessionContext({ clientReq, body: anthropicBody, traceBody: rawBody, upstreamFormat: "anthropic", model: req.model, config: opts.config });
+  const headerSession: UpstreamClientSession = {
+    ...(clientSession ?? { source: "none" as const, action: "off" as const, confidence: 0 }),
+    ...resolveUpstreamAttribution(clientReq),
+  };
   // userId mirrors handler.ts for BOTH plans: the bundle's `E2e` is
   // provider-kind gated only (never plan-gated), so start-plan carries the
   // same device/session blob as coding-plan.
@@ -288,13 +293,13 @@ export async function handleResponses(
     if (hsNoteEligible) highspeedManager?.noteActivity();
   };
 
-  const upstreamHeaders = buildUpstreamHeaderPairs(clientReq, upstreamFormat, cred, opts.config.identity, opts.config.plan, captchaHeaders, clientSession);
+  const upstreamHeaders = buildUpstreamHeaderPairs(clientReq, upstreamFormat, cred, opts.config.identity, opts.config.plan, captchaHeaders, headerSession);
   let wireHeaders = upstreamHeaders;
   if (highspeedCard && highspeedAuth) {
     highspeedOrigPairs = upstreamHeaders;
     wireHeaders = applyHighspeedCardHeaders(upstreamHeaders, highspeedCard, highspeedAuth);
   }
-  const upstreamReq = buildUpstreamRequest(clientReq, upstreamFormat, providerDef, cred, transformedBody, opts.config.identity, opts.config.plan, captchaHeaders, clientSession);
+  const upstreamReq = buildUpstreamRequest(clientReq, upstreamFormat, providerDef, cred, transformedBody, opts.config.identity, opts.config.plan, captchaHeaders, headerSession);
   // Carded requests reroute to the dedicated highspeed inference endpoint
   // (manager.llmUrl; mirrors handler.ts — the official `account:*-highspeed-card`
   // providers pin {origin}/api/v1/highspeed/anthropic, and routing has no
@@ -416,7 +421,7 @@ export async function handleResponses(
         challengedResp: upstreamResp,
         debug: debug ? (message) => console.log(`[responses] ${message}`) : undefined,
         solveAndRetry: (retryHeaders) => dispatch(
-          buildUpstreamHeaderPairs(clientReq, upstreamFormat, cred, opts.config.identity, opts.config.plan, retryHeaders, clientSession),
+          buildUpstreamHeaderPairs(clientReq, upstreamFormat, cred, opts.config.identity, opts.config.plan, retryHeaders, headerSession),
         ),
         mapError: (err, phase) => {
           if (phase === "solver") {

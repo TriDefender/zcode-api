@@ -16,6 +16,7 @@
  * @see _reverse/NOTEPAD.md "coding-plan 用量平面" (chain extracted from
  *      zcode.z.ai desktop bundle `getSnapshotForQuery`/`BigModelUsageQuotaProvider`)
  */
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import { loadCredential } from "../auth/store.js";
 import { buildIdentityHeaders, normalizePrintableHeaderValue } from "../proxy/identity.js";
@@ -169,7 +170,12 @@ export async function collectQuotaSnapshot(
   // The claim client drops X-ZCode-Agent for zcode.z.ai control-plane calls;
   // the billing gateway follows the same precedent.
   delete idHeaders["X-ZCode-Agent"];
-  const headers: Record<string, string> = { ...idHeaders, authorization: `Bearer ${cred.jwt}`, Accept: "application/json" };
+  const headers: Record<string, string> = {
+    ...idHeaders,
+    authorization: `Bearer ${cred.jwt}`,
+    Accept: "application/json",
+    "x-request-id": randomUUID(),
+  };
   // Billing fingerprint is reconstructed from the observed claim-client format
   // (`${platform}-${arch}`). Reuses identity.ts's env-override normalization
   // (same ZCODE_IDENTITY_PLATFORM/ARCH overrides the proxy headers use —

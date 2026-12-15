@@ -39,8 +39,21 @@
  * plan_id. `getMarketingPlans` mirrors the snapshot parse; `listPlans`
  * merges both faces (billing preview first, banner plans appended).
  *
+ * 2026-12-15 4.2.0 host re-audit: `claimManualPlan`/`getManualClaimPlanPreviews`
+ * are called through `NodeApiClient.request` (`sT`). For every request to the
+ * ZCode endpoint origin, NodeApiClient wraps caller headers with
+ * `withZCodeEndpointHeaders` (q3e): the full context source-header builder
+ * (`buildZCodeSourceHeaders` iT — sourceTitle hardcoded "electron", telemetry
+ * deviceMid) merged via Headers, then `withRequestIdHeader` (kd) adds
+ * `x-request-id: randomUUID()`. The method-level minimal headers we mirrored
+ * earlier are only the caller overlay; the base context headers and
+ * x-request-id are always present on the wire. `buildNodeApiClientHeaders`
+ * mirrors that wrapper for every claim/marketing request.
+ *
  * @see _reverse/NOTEPAD.md "claim/billing 平面" + "3.17.1 增补"五轮
  */
+import type { ProxyIdentity } from "../config/types.js";
+import { buildNodeApiClientHeaders } from "../proxy/identity.js";
 import type { ClaimablePlan, ClaimOutcome, PlanEntitlement } from "./types.js";
 import { classifyClaimCode } from "./types.js";
 
@@ -52,9 +65,13 @@ export interface ClaimClientOptions {
   /** `${process.platform}-{arch}` in the real client (`u3()`). */
   platform: string;
   /**
-   * Campaign-gated gateway requirement (0828 + 0918): UUID-format
-   * `X-Device-Mid`. When omitted no device header is sent.
+   * Context identity for the NodeApiClient base-header wrapper. Runtime passes
+   * config.identity; when omitted a minimal desktop identity is derived from
+   * appVersion/origin/deviceMid so every call still carries the official base
+   * header set.
    */
+  identity?: ProxyIdentity;
+  /** Telemetry deviceMid used by the NodeApiClient base headers (`X-Device-Mid`). */
   deviceMid?: string;
   /**
    * Marketing-face device id (`marketing/touch` uuid.parse's it — required
@@ -80,6 +97,8 @@ export interface ClaimClient {
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+/** Module-level marketing snapshot sequence — host `fCe` increments app-wide. */
+let marketingSeq = 0;
 
 /** Preview failure with the HTTP status preserved (404 = campaign not deployed yet). */
 export class ClaimPreviewError extends Error {
@@ -118,14 +137,18 @@ interface RawPlan {
 export function createClaimClient(opts: ClaimClientOptions): ClaimClient {
   const origin = opts.origin.replace(/\/+$/, "");
   const jwt = opts.jwt?.trim() || undefined;
-  const deviceMid = opts.deviceMid?.trim() || undefined;
+  const deviceMid = opts.deviceMid?.trim() || opts.identity?.deviceMid?.trim() || undefined;
   const marketingDeviceMid = opts.marketingDeviceMid?.trim() || undefined;
   const language = opts.language?.trim() || "zh-CN";
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
-  // Marketing snapshot sequence — the client keeps a module-level counter
-  // (`Xde++`); a per-client counter from 0 is equivalent per session.
-  let marketingSeq = 0;
+  const baseIdentity: ProxyIdentity = {
+    ...(opts.identity ?? {}),
+    appVersion: opts.appVersion,
+    sourceTitle: "electron",
+    refererOrigin: opts.identity?.refererOrigin ?? origin,
+    ...(deviceMid ? { deviceMid } : {}),
+  };
 
   function parseEntitlement(c: RawEntitlement): PlanEntitlement | null {
     const entitlementId = c.entitlement_id?.trim() ?? "";
@@ -223,7 +246,7 @@ export function createClaimClient(opts: ClaimClientOptions): ClaimClient {
   async function request(
     method: string,
     path: string,
-    init: { body?: unknown; headers?: Record<string, string>; signal?: AbortSignal },
+    init: { body?: unknown; headers?: Record<string, string>; signal?: AbortSignal; redirect?: RequestRedirect },
   ): Promise<{ status: number; json: Record<string, unknown> | undefined; text: string }> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -234,10 +257,13 @@ export function createClaimClient(opts: ClaimClientOptions): ClaimClient {
     }
     let resp: Response;
     try {
+      // NodeApiClient wrapper: base context headers + caller overlay + x-request-id.
+      const headers = buildNodeApiClientHeaders(baseIdentity, init.headers);
       resp = await fetchImpl(`${origin}${path}`, {
         method,
-        headers: init.headers,
+        headers,
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
+        ...(init.redirect ? { redirect: init.redirect } : {}),
         signal: controller.signal,
       });
       const text = await resp.text();
@@ -263,11 +289,10 @@ export function createClaimClient(opts: ClaimClientOptions): ClaimClient {
   return {
     async getPreviews(signal?: AbortSignal): Promise<ClaimablePlan[]> {
       const url = `/api/v1/zcode-plan/billing/preview?app_version=${encodeURIComponent(opts.appVersion)}&platform=${encodeURIComponent(opts.platform)}`;
-      // Bundle: `Authorization: Bearer` only when a JWT exists; anonymous
-      // preview sends NO headers at all. X-Device-Mid is appended last when
-      // provided (campaign gateway requirement — see file header).
+      // Caller overlay only: Authorization when a JWT exists; the base
+      // context headers + x-request-id come from the NodeApiClient wrapper in
+      // request() (anonymous preview still carries the base identity set).
       const headers: Record<string, string> = jwt ? { Authorization: `Bearer ${jwt}` } : {};
-      if (deviceMid) headers["X-Device-Mid"] = deviceMid;
       const { status, json, text } = await request("GET", url, { headers, signal });
       // code 0 + NO data field (observed 2026-10-30, wk-1030): the billing
       // preview simply has no manual campaigns for this account — the
@@ -297,7 +322,7 @@ export function createClaimClient(opts: ClaimClientOptions): ClaimClient {
       };
       if (jwt) headers["Authorization"] = `Bearer ${jwt}`;
       const path = `/api/v1/marketing/touch?seq=${marketingSeq++}`;
-      const { status, json, text } = await request("GET", path, { headers, signal });
+      const { status, json, text } = await request("GET", path, { headers, signal, redirect: "error" });
       if (status < 200 || status >= 300 || (json?.code !== undefined && json.code !== 0)) {
         // Marketing failures never block enumeration — log-free empty result
         // (the billing face stays authoritative when both are alive).
@@ -331,11 +356,9 @@ export function createClaimClient(opts: ClaimClientOptions): ClaimClient {
 
     async claim(planId: string, captcha?: { verifyParam: string; region?: string }, signal?: AbortSignal): Promise<ClaimOutcome> {
       if (!jwt) return { ok: false, planId, failureKind: "login_required", code: 401, message: "manual_claim_login_required" };
-      // Bundle `claimManualPlan` header order: Authorization, Content-Type,
-      // [captcha param, [captcha region]] (omitted entirely when the 3.16.3
-      // configs.captcha gate is off — captcha arg undefined),
-      // X-ZCode-App-Version, X-Platform, [X-Device-Mid] (campaign-gated
-      // deviation, same as preview).
+      // Caller overlay (host `claimManualPlan`): Authorization, Content-Type,
+      // [captcha param, [captcha region]], X-ZCode-App-Version, X-Platform.
+      // NodeApiClient adds the context base headers + X-Device-Mid + x-request-id.
       const headers: Record<string, string> = {
         Authorization: `Bearer ${jwt}`,
         "Content-Type": "application/json",
@@ -346,11 +369,17 @@ export function createClaimClient(opts: ClaimClientOptions): ClaimClient {
       }
       headers["X-ZCode-App-Version"] = opts.appVersion;
       headers["X-Platform"] = opts.platform;
-      if (deviceMid) headers["X-Device-Mid"] = deviceMid;
       const { status, json, text } = await request("POST", "/api/v1/zcode-plan/billing/claim", { body: { plan_id: planId }, headers, signal });
 
       const data = json?.data as { plan?: RawPlan } | undefined;
-      const bizCode = json?.code !== undefined ? (json.code as number) : undefined;
+      const rawCode = json?.code;
+      // Host claimManualPlan normalizes numeric-string biz codes; anything
+      // else (missing / non-numeric) becomes -1.
+      const bizCode = typeof rawCode === "number"
+        ? rawCode
+        : typeof rawCode === "string" && /^\d+$/.test(rawCode)
+          ? Number(rawCode)
+          : undefined;
       const plan = data?.plan;
       if (status >= 200 && status < 300 && bizCode === 0 && plan) {
         const out: ClaimOutcome = { ok: true, planId };
@@ -358,14 +387,15 @@ export function createClaimClient(opts: ClaimClientOptions): ClaimClient {
         if (Number.isFinite(plan.ends_at)) out.endsAt = plan.ends_at as number;
         return out;
       }
-      const { code, message } = unwrapError(json, status, text);
+      const { message } = unwrapError(json, status, text);
+      const failureCode = rawCode !== undefined ? (bizCode ?? -1) : (status >= 400 ? status : -1);
       const failureEndsAt = Number.isFinite(plan?.ends_at) ? (plan?.ends_at as number) : undefined;
-      const httpDerived = status >= 400 && bizCode === undefined;
+      const httpDerived = status >= 400 && rawCode === undefined;
       return {
         ok: false,
         planId,
-        failureKind: httpDerived ? (status === 401 ? "login_required" : "http_error") : classifyClaimCode(code),
-        code,
+        failureKind: httpDerived ? (status === 401 ? "login_required" : "http_error") : classifyClaimCode(failureCode),
+        code: failureCode,
         message,
         ...(failureEndsAt !== undefined ? { failureEndsAt } : {}),
       };

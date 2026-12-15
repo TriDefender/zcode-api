@@ -41,6 +41,7 @@
  *
  * @see _reverse/NOTEPAD.md "2. Identity Headers"
  */
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import { basename } from "node:path";
 import type { ProxyIdentity } from "../config/types.js";
@@ -144,7 +145,9 @@ export function buildLlmIdentityHeaders(id: ProxyIdentity): Record<string, strin
     "HTTP-Referer": id.refererOrigin,
     "User-Agent": `ZCode/${v.n ?? "unknown"}`,
     ...(v.n ? { "X-ZCode-App-Version": v.n } : {}),
-    "X-Title": `Z Code@${id.sourceTitle}`,
+    // Official desktop client always emits Z Code@electron (SQc receives
+    // sourceTitle "electron" from createZCodeApp / argv app-server detection).
+    "X-Title": "Z Code@electron",
     "X-Release-Channel": v.releaseChannel,
     "X-Client-Language": v.clientLanguage ?? "unknown",
     "X-Client-Timezone": v.clientTimezone ?? "unknown",
@@ -182,7 +185,7 @@ export function buildIdentityHeaders(id: ProxyIdentity): Record<string, string> 
   return {
     "User-Agent": `ZCode/${v.n ?? "unknown"}`,
     "HTTP-Referer": id.refererOrigin,
-    "X-Title": `Z Code@${id.sourceTitle}`,
+    "X-Title": "Z Code@electron",
     ...(v.n ? { "X-ZCode-App-Version": v.n } : {}),
     ...(v.platform && v.arch ? { "X-Platform": `${v.platform}-${v.arch}` } : {}),
     ...(v.releaseChannel ? { "X-Release-Channel": v.releaseChannel } : {}),
@@ -199,6 +202,33 @@ export function buildIdentityHeaders(id: ProxyIdentity): Record<string, string> 
  * (endpoint routing, client signing): two configs producing the same key can
  * share the same service instance.
  */
+/**
+ * Official host NodeApiClient wrapper (`withZCodeEndpointHeaders` q3e +
+ * `withRequestIdHeader` kd): every request to the ZCode endpoint origin is
+ * built from the context source-header set (`buildZCodeSourceHeaders`, host
+ * `iT`), overridden by caller headers via Headers.set, then stamped with
+ * `x-request-id` (crypto.randomUUID fallback in `createUuid`) unless already
+ * present. Host `iT` hardcodes sourceTitle "electron" and reads the telemetry
+ * deviceMid (telemetry-state.json); callers supply that value via identity.
+ *
+ * Header values/keys are normalized by the platform Headers implementation,
+ * exactly like the official fetch path. Pure apart from Headers.
+ */
+export function buildNodeApiClientHeaders(
+  identity: ProxyIdentity,
+  explicit?: Record<string, string>,
+  requestId: string = randomUUID(),
+): Headers {
+  const headers = new Headers(buildIdentityHeaders({ ...identity, sourceTitle: "electron" }));
+  if (explicit) {
+    for (const [name, value] of Object.entries(explicit)) {
+      if (value !== undefined) headers.set(name, value);
+    }
+  }
+  if (!headers.has("x-request-id")) headers.set("x-request-id", requestId);
+  return headers;
+}
+
 export function identityCacheKey(identity: ProxyIdentity): string {
   return JSON.stringify([identity.appVersion, identity.sourceTitle, identity.refererOrigin, identity.deviceMid ?? ""]);
 }

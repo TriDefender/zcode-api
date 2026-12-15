@@ -49,7 +49,7 @@ const DEFAULTS = {
   ZAI_OPENAI_BASE: "https://api.z.ai/api/coding/paas/v4",
   ZAI_CN_ANTHROPIC_BASE: "https://open.bigmodel.cn/api/anthropic",
   ZAI_CN_OPENAI_BASE: "https://open.bigmodel.cn/api/coding/paas/v4",
-  SOURCE_TITLE: "cli",
+  SOURCE_TITLE: "electron",
   REFERER_ORIGIN: "https://zcode.z.ai",
   CLIENT_IDENTITY_MODE: "enforce" as const,
   CLIENT_IDENTITY_TTL_SECONDS: 900,
@@ -400,6 +400,7 @@ function resolveLogLevel(raw: unknown): "debug" | "info" | "warn" | "error" {
 }
 
 interface IdentityInputs {
+  /** Legacy keys retained for config compatibility; desktop identity is fixed to "electron". */
   sourceTitleEnv?: string;
   sourceTitleYaml?: string;
   refererEnv?: string;
@@ -411,8 +412,10 @@ interface IdentityInputs {
 /** Resolve identity fields (env > YAML > default). `appVersion` is code-pinned
  * (DEFAULT_APP_VERSION) and has no env/YAML surface. */
 function resolveIdentity(inp: IdentityInputs): ProxyIdentity {
-  const sourceTitle = (inp.sourceTitleEnv ?? inp.sourceTitleYaml ?? DEFAULTS.SOURCE_TITLE).trim()
-    || DEFAULTS.SOURCE_TITLE;
+  // Official desktop client always emits X-Title: Z Code@electron. Ignore
+  // legacy identity.sourceTitle / ZCODE_SOURCE_TITLE so upgraded configs
+  // carrying the old "cli" value cannot drift from the desktop fingerprint.
+  const sourceTitle = DEFAULTS.SOURCE_TITLE;
 
   const refererOrigin = (inp.refererEnv ?? inp.refererYaml ?? DEFAULTS.REFERER_ORIGIN).trim()
     || DEFAULTS.REFERER_ORIGIN;

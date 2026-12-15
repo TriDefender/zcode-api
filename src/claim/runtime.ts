@@ -72,6 +72,7 @@ export function startAutoClaim(config: ProxyConfig, auth: AuthManager): ClaimSch
         jwt,
         appVersion: config.identity.appVersion,
         platform: claimPlatform(),
+        identity: config.identity,
         deviceMid: claimDeviceMid(config),
         marketingDeviceMid: claimDeviceMid(config),
       }),
@@ -125,6 +126,7 @@ export async function runClaimCli(config: ProxyConfig, mode: "list" | "now"): Pr
     jwt,
     appVersion: config.identity.appVersion,
     platform: claimPlatform(),
+    identity: config.identity,
     deviceMid: claimDeviceMid(config),
     marketingDeviceMid: claimDeviceMid(config),
   });

@@ -4,6 +4,7 @@
  * verify preview parsing and the claim biz-code failure mapping.
  */
 import { describe, it, expect, mock } from "bun:test";
+import os from "node:os";
 import { createClaimClient } from "./client.js";
 import type { ClaimFailureKind } from "./types.js";
 
@@ -216,17 +217,13 @@ describe("createClaimClient — marketing/touch enumeration (wk-1030)", () => {
   });
 });
 
-describe("createClaimClient — minimal claim-plane header set (3.12.3 verbatim)", () => {
-  it("preview sends Authorization ONLY — no identity bundle, no UA, no version/platform headers", async () => {
-    const seen: Array<{ path: string; auth: string | null; ua: string | null; version: string | null; platform: string | null }> = [];
-    const fetchImpl = makeMockFetch((req) => {
-      seen.push({
-        path: new URL(req.url).pathname,
-        auth: req.headers.get("authorization"),
-        ua: req.headers.get("user-agent"),
-        version: req.headers.get("x-zcode-app-version"),
-        platform: req.headers.get("x-platform"),
-      });
+describe("createClaimClient — NodeApiClient wrapper headers (4.2.0 host)", () => {
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  it("preview carries the full context base set + Authorization + x-request-id", async () => {
+    let req: Request | undefined;
+    const fetchImpl = makeMockFetch((r) => {
+      req = r;
       return Promise.resolve(jsonResp(PREVIEW_BODY));
     });
     const client = createClaimClient({
@@ -234,85 +231,140 @@ describe("createClaimClient — minimal claim-plane header set (3.12.3 verbatim)
       jwt: "jwt-1",
       appVersion: "3.12.3",
       platform: "win32-x64",
+      deviceMid: "0cd664d3-08fb-49c6-ac89-1eab3e630e78",
       fetchImpl,
     });
 
     await client.getPreviews();
 
-    expect(seen).toHaveLength(1);
-    expect(seen[0].path).toBe("/api/v1/zcode-plan/billing/preview");
-    expect(seen[0].auth).toBe("Bearer jwt-1");
-    expect(seen[0].ua).toBeNull();
-    expect(seen[0].version).toBeNull();
-    expect(seen[0].platform).toBeNull();
+    const h = req!.headers;
+    expect(new URL(req!.url).pathname).toBe("/api/v1/zcode-plan/billing/preview");
+    // Caller overlay (host getManualClaimPlanPreviews).
+    expect(h.get("authorization")).toBe("Bearer jwt-1");
+    // NodeApiClient base context headers (buildZCodeSourceHeaders iT).
+    expect(h.get("user-agent")).toBe("ZCode/3.12.3");
+    expect(h.get("http-referer")).toBe("https://zcode.z.ai");
+    expect(h.get("x-title")).toBe("Z Code@electron");
+    expect(h.get("x-zcode-app-version")).toBe("3.12.3");
+    expect(h.get("x-platform")).toBe(`${process.platform}-${os.arch()}`);
+    expect(h.get("x-release-channel")).toBe("production");
+    expect(h.get("x-client-language")).toBeTruthy();
+    expect(h.get("x-client-timezone")).toBeTruthy();
+    expect(h.get("x-os-category")).toBeTruthy();
+    expect(h.get("x-os-version")).toBeTruthy();
+    expect(h.get("x-device-mid")).toBe("0cd664d3-08fb-49c6-ac89-1eab3e630e78");
+    // kd withRequestIdHeader auto-adds x-request-id.
+    expect(h.get("x-request-id")).toMatch(UUID_RE);
+    // No explicit overlay leakage.
+    expect(h.get("content-type")).toBeNull();
+    expect(h.get("x-zcode-agent")).toBeNull();
   });
 
-  it("claim sends exactly the bundle's 6 headers (Authorization, Content-Type, captcha param, [region], version, platform)", async () => {
+  it("claim carries base context set + explicit overlay (Authorization, Content-Type, captcha, version, platform) + x-request-id", async () => {
     let req: Request | undefined;
-    let sentHeaders: Record<string, string> | undefined;
+    let reqInit: RequestInit | undefined;
     const fetchImpl = makeMockFetch((r, init) => {
       req = r;
-      sentHeaders = init?.headers as Record<string, string>;
+      reqInit = init;
       return Promise.resolve(jsonResp({ code: 0, data: { plan: { plan_id: "weekend-free-1024", starts_at: 1, ends_at: 2 } } }));
     });
     const client = createClaimClient({ origin: "https://zcode.z.ai", jwt: "jwt-1", appVersion: "3.12.3", platform: "win32-x64", fetchImpl });
 
     await client.claim("weekend-free-1024", { verifyParam: "cap-param", region: "cn-hangzhou" });
 
+    const h = req!.headers;
+    expect(reqInit?.headers).toBeInstanceOf(Headers);
     expect(new URL(req!.url).pathname).toBe("/api/v1/zcode-plan/billing/claim");
-    expect(req!.headers.get("authorization")).toBe("Bearer jwt-1");
-    expect(req!.headers.get("content-type")).toBe("application/json");
-    expect(req!.headers.get("x-aliyun-captcha-verify-param")).toBe("cap-param");
-    expect(req!.headers.get("x-aliyun-captcha-verify-region")).toBe("cn-hangzhou");
-    expect(req!.headers.get("x-zcode-app-version")).toBe("3.12.3");
-    expect(req!.headers.get("x-platform")).toBe("win32-x64");
-    // Nothing else rides along — no UA, no referer, no identity bundle.
-    expect(req!.headers.get("user-agent")).toBeNull();
-    expect(req!.headers.get("http-referer")).toBeNull();
-    expect(req!.headers.get("x-device-mid")).toBeNull();
-    expect(req!.headers.get("x-zcode-agent")).toBeNull();
-    // Wire-order contract, pinned on the pre-Headers Record (Bun's Headers
-    // re-normalizes key order).
-    expect(Object.keys(sentHeaders!)).toEqual([
-      "Authorization",
-      "Content-Type",
-      "X-Aliyun-Captcha-Verify-Param",
-      "X-Aliyun-Captcha-Verify-Region",
-      "X-ZCode-App-Version",
-      "X-Platform",
+    expect(h.get("authorization")).toBe("Bearer jwt-1");
+    expect(h.get("content-type")).toBe("application/json");
+    expect(h.get("x-aliyun-captcha-verify-param")).toBe("cap-param");
+    expect(h.get("x-aliyun-captcha-verify-region")).toBe("cn-hangzhou");
+    expect(h.get("x-zcode-app-version")).toBe("3.12.3");
+    expect(h.get("x-platform")).toBe("win32-x64");
+    expect(h.get("user-agent")).toBe("ZCode/3.12.3");
+    expect(h.get("http-referer")).toBe("https://zcode.z.ai");
+    expect(h.get("x-title")).toBe("Z Code@electron");
+    expect(h.get("x-release-channel")).toBe("production");
+    expect(h.get("x-device-mid")).toBeNull(); // no deviceMid supplied
+    expect(h.get("x-request-id")).toMatch(UUID_RE);
+    expect(h.get("x-zcode-agent")).toBeNull();
+    expect([...h.keys()]).toEqual([
+      "authorization",
+      "content-type",
+      "http-referer",
+      "user-agent",
+      "x-aliyun-captcha-verify-param",
+      "x-aliyun-captcha-verify-region",
+      "x-client-language",
+      "x-client-timezone",
+      "x-os-category",
+      "x-os-version",
+      "x-platform",
+      "x-release-channel",
+      "x-request-id",
+      "x-title",
+      "x-zcode-app-version",
     ]);
   });
 
   it("claim without a captcha token omits both captcha headers (3.16.3 switch off)", async () => {
     let req: Request | undefined;
-    let sentHeaders: Record<string, string> | undefined;
-    const fetchImpl = makeMockFetch((r, init) => {
+    const fetchImpl = makeMockFetch((r) => {
       req = r;
-      sentHeaders = init?.headers as Record<string, string>;
       return Promise.resolve(jsonResp({ code: 0, data: { plan: { plan_id: "weekend-free-1024" } } }));
     });
     const client = createClaimClient({ origin: "https://zcode.z.ai", jwt: "jwt-1", appVersion: "3.16.3", platform: "win32-x64", fetchImpl });
 
     await client.claim("weekend-free-1024");
 
-    expect(req!.headers.get("authorization")).toBe("Bearer jwt-1");
-    expect(req!.headers.get("content-type")).toBe("application/json");
-    expect(req!.headers.get("x-aliyun-captcha-verify-param")).toBeNull();
-    expect(req!.headers.get("x-aliyun-captcha-verify-region")).toBeNull();
-    expect(req!.headers.get("x-zcode-app-version")).toBe("3.16.3");
-    expect(req!.headers.get("x-platform")).toBe("win32-x64");
-    // The captcha pair vanishes from its slot; everything else keeps its
-    // position (asserted on the pre-Headers Record — Bun's Headers
-    // re-normalizes key order).
-    expect(Object.keys(sentHeaders!)).toEqual(["Authorization", "Content-Type", "X-ZCode-App-Version", "X-Platform"]);
+    const h = req!.headers;
+    expect(h.get("authorization")).toBe("Bearer jwt-1");
+    expect(h.get("content-type")).toBe("application/json");
+    expect(h.get("x-aliyun-captcha-verify-param")).toBeNull();
+    expect(h.get("x-aliyun-captcha-verify-region")).toBeNull();
+    expect(h.get("x-zcode-app-version")).toBe("3.16.3");
+    expect(h.get("x-platform")).toBe("win32-x64");
+    expect(h.get("user-agent")).toBe("ZCode/3.16.3");
+    expect(h.get("x-title")).toBe("Z Code@electron");
+    expect(h.get("x-request-id")).toMatch(UUID_RE);
+  });
+
+  it("marketing/touch carries base context headers + explicit overlay + x-request-id and uses redirect:error", async () => {
+    let req: Request | undefined;
+    let init: RequestInit | undefined;
+    const fetchImpl = makeMockFetch((r, i) => {
+      req = r;
+      init = i;
+      return Promise.resolve(jsonResp({ code: 0, data: { deliveries: [] } }));
+    });
+    const client = createClaimClient({
+      origin: "https://zcode.z.ai",
+      jwt: "jwt-1",
+      appVersion: "4.2.0",
+      platform: "win32-x64",
+      deviceMid: "0cd664d3-08fb-49c6-ac89-1eab3e630e78",
+      marketingDeviceMid: "11111111-2222-4333-8444-555555555555",
+      fetchImpl,
+    });
+    await client.getMarketingPlans();
+    const h = req!.headers;
+    expect(init?.redirect).toBe("error");
+    expect(h.get("x-device-mid")).toBe("11111111-2222-4333-8444-555555555555");
+    expect(h.get("x-client-language")).toBe("zh-CN");
+    expect(h.get("x-zcode-app-version")).toBe("4.2.0");
+    expect(h.get("authorization")).toBe("Bearer jwt-1");
+    expect(h.get("user-agent")).toBe("ZCode/4.2.0");
+    expect(h.get("http-referer")).toBe("https://zcode.z.ai");
+    expect(h.get("x-title")).toBe("Z Code@electron");
+    expect(h.get("x-request-id")).toMatch(UUID_RE);
   });
 });
 
-describe("createClaimClient — campaign-gated X-Device-Mid deviation (0828/0918)", () => {
-  it("preview appends X-Device-Mid after Authorization when deviceMid provided", async () => {
-    const seen: Array<{ auth: string | null; mid: string | null; keys: string[] }> = [];
+describe("createClaimClient — deviceMid through the NodeApiClient base set", () => {
+  it("preview carries X-Device-Mid from the base context set with Authorization when provided", async () => {
+    const seen: Array<{ auth: string | null; mid: string | null }> = [];
     const fetchImpl = makeMockFetch((req) => {
-      seen.push({ auth: req.headers.get("authorization"), mid: req.headers.get("x-device-mid"), keys: [...req.headers.keys()] });
+      seen.push({ auth: req.headers.get("authorization"), mid: req.headers.get("x-device-mid") });
       return Promise.resolve(jsonResp(PREVIEW_BODY));
     });
     const client = createClaimClient({
@@ -324,10 +376,8 @@ describe("createClaimClient — campaign-gated X-Device-Mid deviation (0828/0918
       fetchImpl,
     });
     await client.getPreviews();
-
     expect(seen[0].auth).toBe("Bearer jwt-1");
     expect(seen[0].mid).toBe("0cd664d3-08fb-49c6-ac89-1eab3e630e78");
-    expect(seen[0].keys).toEqual(["authorization", "x-device-mid"]);
 
     const anon = createClaimClient({
       origin: "https://zcode.z.ai",
@@ -338,13 +388,13 @@ describe("createClaimClient — campaign-gated X-Device-Mid deviation (0828/0918
     });
     await anon.getPreviews();
     expect(seen[1].auth).toBeNull();
-    expect(seen[1].keys).toEqual(["x-device-mid"]);
+    expect(seen[1].mid).toBe("0cd664d3-08fb-49c6-ac89-1eab3e630e78"); // base header still present
   });
 
-  it("claim sends the bundle's 6 headers plus X-Device-Mid when deviceMid provided", async () => {
-    const seen: { keys: string[]; mid: string | null }[] = [];
+  it("claim includes X-Device-Mid from the base set", async () => {
+    const seen: { mid: string | null; title: string | null; rid: string | null }[] = [];
     const fetchImpl = makeMockFetch((req) => {
-      seen.push({ keys: [...req.headers.keys()], mid: req.headers.get("x-device-mid") });
+      seen.push({ mid: req.headers.get("x-device-mid"), title: req.headers.get("x-title"), rid: req.headers.get("x-request-id") });
       return Promise.resolve(jsonResp({ code: 0, data: { plan: { plan_id: "p1" } } }));
     });
     const client = createClaimClient({
@@ -356,24 +406,15 @@ describe("createClaimClient — campaign-gated X-Device-Mid deviation (0828/0918
       fetchImpl,
     });
     await client.claim("p1", { verifyParam: "cap", region: "sgp" });
-
     expect(seen[0].mid).toBe("0cd664d3-08fb-49c6-ac89-1eab3e630e78");
-    // Bun's Headers iterates sorted, not insertion-ordered — assert the exact
-    // header set (wire order is enforced by the object literal in client.ts).
-    expect(seen[0].keys).toEqual([
-      "authorization",
-      "content-type",
-      "x-aliyun-captcha-verify-param",
-      "x-aliyun-captcha-verify-region",
-      "x-device-mid",
-      "x-platform",
-      "x-zcode-app-version",
-    ]);
+    expect(seen[0].title).toBe("Z Code@electron");
+    expect(seen[0].rid).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it("blank deviceMid is treated as absent", async () => {
     const fetchImpl = makeMockFetch((req) => {
       expect(req.headers.get("x-device-mid")).toBeNull();
+      expect(req.headers.get("x-title")).toBe("Z Code@electron");
       return Promise.resolve(jsonResp(PREVIEW_BODY));
     });
     const client = createClaimClient({ origin: "https://zcode.z.ai", jwt: "j", appVersion: "3.12.3", platform: "p", deviceMid: "  ", fetchImpl });

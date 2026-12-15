@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from "bun:test";
 import os from "node:os";
-import { buildIdentityHeaders, buildLlmIdentityHeaders } from "./identity.js";
+import { buildIdentityHeaders, buildLlmIdentityHeaders, buildNodeApiClientHeaders } from "./identity.js";
 import type { ProxyIdentity } from "../config/types.js";
 
 const BASE: ProxyIdentity = {
@@ -26,9 +26,9 @@ describe("buildIdentityHeaders", () => {
     expect(h["User-Agent"]).toBe("ZCode/4.5.6");
   });
 
-  it("emits X-Title as `Z Code@{sourceTitle}`", () => {
-    const h = buildIdentityHeaders({ ...BASE, sourceTitle: "electron" });
-    expect(h["X-Title"]).toBe("Z Code@electron");
+  it("always emits X-Title as Z Code@electron, ignoring legacy sourceTitle", () => {
+    expect(buildIdentityHeaders(BASE)["X-Title"]).toBe("Z Code@electron");
+    expect(buildIdentityHeaders({ ...BASE, sourceTitle: "electron" })["X-Title"]).toBe("Z Code@electron");
   });
 
   it("no longer emits X-ZCode-Agent (3.12.3 `TV` dropped it from this plane)", () => {
@@ -184,6 +184,47 @@ describe("buildIdentityHeaders", () => {
     const missing = buildIdentityHeaders({ ...BASE, appVersion: undefined as unknown as string });
     expect(missing["User-Agent"]).toBe("ZCode/unknown");
     expect(missing["X-ZCode-App-Version"]).toBeUndefined();
+  });
+});
+
+describe("buildNodeApiClientHeaders (4.2.0 host iT + q3e + kd)", () => {
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  it("uses the context identity set, forces X-Title electron, merges caller overlay case-insensitively and adds x-request-id", () => {
+    const h = buildNodeApiClientHeaders(
+      { ...BASE, sourceTitle: "cli", deviceMid: "mid-1" },
+      { authorization: "Bearer j", "x-zcode-app-version": "9.9.9" },
+      "00000000-0000-4000-8000-000000000001",
+    );
+    expect(h).toBeInstanceOf(Headers);
+    expect(h.get("x-title")).toBe("Z Code@electron");
+    expect(h.get("authorization")).toBe("Bearer j");
+    expect(h.get("x-zcode-app-version")).toBe("9.9.9");
+    expect(h.get("x-device-mid")).toBe("mid-1");
+    expect(h.get("x-request-id")).toBe("00000000-0000-4000-8000-000000000001");
+    expect(h.get("x-zcode-agent")).toBeNull();
+    expect([...h.keys()]).toEqual([
+      "authorization",
+      "http-referer",
+      "user-agent",
+      "x-client-language",
+      "x-client-timezone",
+      "x-device-mid",
+      "x-os-category",
+      "x-os-version",
+      "x-platform",
+      "x-release-channel",
+      "x-request-id",
+      "x-title",
+      "x-zcode-app-version",
+    ]);
+  });
+
+  it("generates a random UUID x-request-id when not supplied and preserves caller-provided one", () => {
+    const h = buildNodeApiClientHeaders(BASE);
+    expect(h.get("x-request-id")).toMatch(UUID_RE);
+    const fixed = buildNodeApiClientHeaders(BASE, { "x-request-id": "caller-id" }, "ignored");
+    expect(fixed.get("x-request-id")).toBe("caller-id");
   });
 });
 

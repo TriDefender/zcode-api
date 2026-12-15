@@ -24,10 +24,16 @@ export interface UpstreamClientSession {
   sessionId?: string;
   upstreamSessionId?: string;
   /** Explicit x-zcode-session-type override (wins over sessionId-prefix derivation). */
-  sessionType?: "main" | "subagent" | "other";
+  sessionType?: "main" | "subagent" | "side_chat" | "other";
   requestId?: string;
   traceId?: string;
   queryId?: string;
+  /** Request metadata querySource (defaults to "main_turn" on the LLM path). */
+  querySource?: string;
+  /** Session feature set (modelRequestSessionFeatures). */
+  sessionFeatures?: string[];
+  /** Anomaly guard markers. */
+  anomalyGuardMarkers?: string[];
 }
 
 export type UpstreamHeaderPair = [string, string];
@@ -86,6 +92,62 @@ export function buildUpstreamURL(format: Format, provider: ProviderDef, plan: "c
  * session id; sessions without a resolvable id fall back to a synthesized
  * one (coding-plan must always carry x-session-id — signing requires it).
  */
+/**
+ * Official `mergeModelRequestHeaders` (4.2.0 bundle BRn): case-insensitive
+ * merge where a later source replaces an existing header, deleting the old
+ * casing and appending the replacement at the end.
+ */
+export function mergeModelRequestHeaders(...sources: Array<Record<string, string> | undefined>): Record<string, string> {
+  const merged: Record<string, string> = {};
+  for (const source of sources) {
+    for (const [name, value] of Object.entries(source ?? {})) {
+      for (const existing of Object.keys(merged)) {
+        if (existing.toLowerCase() === name.toLowerCase()) delete merged[existing];
+      }
+      merged[name] = value;
+    }
+  }
+  return merged;
+}
+
+/**
+ * Provider/SDK header layer for a standard LLM request (4.2.0 composition):
+ *   anthropic-version, [x-api-key], Authorization, LLM source identity set
+ * The SDK/config headers precede `KIa`'s Authorization, which precedes the
+ * default source headers; User-Agent carries the anthropic SDK suffix merge.
+ * Attribution headers are appended afterwards by buildTraceHeaders (K1o).
+ */
+function buildBaseAuthIdentityHeaders(
+  format: Format,
+  cred: Credential,
+  identity: ProxyIdentity,
+  plan: "coding-plan" | "start-plan",
+): Record<string, string> {
+  const credStr = plan === "start-plan" && cred.jwt ? cred.jwt : credentialString(cred);
+  const auth: Record<string, string> = {};
+  if (format === "anthropic") {
+    auth["anthropic-version"] = ANTHROPIC_VERSION;
+    if (plan === "start-plan" && cred.jwt) {
+      auth["authorization"] = `Bearer ${cred.jwt}`;
+    } else {
+      // Official anthropic SDK: x-api-key from config + Authorization Bearer
+      // from KIa (same credential value; KIa prepends it before identity).
+      auth["x-api-key"] = credStr;
+      auth["authorization"] = `Bearer ${credStr}`;
+    }
+  } else {
+    auth["authorization"] = `Bearer ${credStr}`;
+  }
+  const base = {
+    ...auth,
+    ...buildLlmIdentityHeaders(identity),
+  };
+  // Bundle `Cm`/`k0o`: the anthropic SDK merges its identity into the UA —
+  // real LLM requests arrive as `ZCode/{ver} ai-sdk/anthropic/3.0.81`.
+  base["User-Agent"] = `${base["User-Agent"]} ${ANTHROPIC_SDK_UA}`;
+  return base;
+}
+
 export function buildAuthHeaders(
   format: Format,
   cred: Credential,
@@ -93,38 +155,18 @@ export function buildAuthHeaders(
   plan: "coding-plan" | "start-plan" = "coding-plan",
   clientSession?: UpstreamClientSession,
 ): Record<string, string> {
-  const credStr = plan === "start-plan" && cred.jwt ? cred.jwt : credentialString(cred);
-  const base: Record<string, string> = {
-    // LLM requests mirror the bundle's 3.12.3 source-headers builder (`g6n`,
-    // no wrapper) — language/timezone always sent with "unknown" fallback,
-    // X-ZCode-Agent inline 8th before the platform headers, no X-Device-Mid.
-    // Context/control-plane fetches use buildIdentityHeaders (`TV`).
-    ...buildLlmIdentityHeaders(identity),
+  return {
+    ...buildBaseAuthIdentityHeaders(format, cred, identity, plan),
     ...buildTraceHeaders(plan, clientSession),
   };
-  // Bundle `Cm`/`k0o`: the anthropic SDK merges its identity into the UA —
-  // real LLM requests arrive as `ZCode/{ver} ai-sdk/anthropic/3.0.81`.
-  base["User-Agent"] = `${base["User-Agent"]} ${ANTHROPIC_SDK_UA}`;
-
-  if (format === "anthropic") {
-    if (plan === "start-plan" && cred.jwt) {
-      base["authorization"] = `Bearer ${cred.jwt}`;
-    } else {
-      // Bundle `ebo` (coding-plan, anthropic): x-api-key from the SDK config
-      // AND `Authorization: Bearer {credential}` from the custom-header merge
-      // — both headers, same value.
-      base["x-api-key"] = credStr;
-      base["authorization"] = `Bearer ${credStr}`;
-    }
-    base["anthropic-version"] = ANTHROPIC_VERSION;
-  } else {
-    base["authorization"] = `Bearer ${credStr}`;
-  }
-
-  return base;
 }
 
 function buildTraceHeaders(plan: "coding-plan" | "start-plan", clientSession?: UpstreamClientSession): Record<string, string> {
+  const querySource = clientSession?.querySource ?? "main_turn";
+  const extras = {
+    ...(clientSession?.sessionFeatures !== undefined ? { sessionFeatures: clientSession.sessionFeatures } : {}),
+    ...(clientSession?.anomalyGuardMarkers !== undefined ? { anomalyGuardMarkers: clientSession.anomalyGuardMarkers } : {}),
+  };
   if (shouldUseExactTraceHeaders(plan, clientSession)) {
     // Degenerate bodies (lineage failed) and requestId-only requests resolve
     // to an exact context with NO session id — coding-plan would then ship
@@ -139,20 +181,19 @@ function buildTraceHeaders(plan: "coding-plan" | "start-plan", clientSession?: U
       queryId: clientSession?.queryId,
       sessionId,
       ...(clientSession?.sessionType ? { sessionType: clientSession.sessionType } : {}),
+      querySource,
+      ...extras,
     });
   }
 
-  const headers: Record<string, string> = {
-    "x-request-id": crypto.randomUUID(),
-    // ZCode 3.9.1 attributes every model request; a forwarded conversation turn is the main-agent loop.
-    "x-zcode-session-type": "main",
-    "x-zcode-trace-id": crypto.randomUUID(),
-  };
-  if (plan !== "start-plan") {
-    headers["x-query-id"] = crypto.randomUUID();
-    headers["x-session-id"] = crypto.randomUUID();
-  }
-  return headers;
+  return buildZcodeTraceHeaders({
+    requestId: crypto.randomUUID(),
+    sessionType: clientSession?.sessionType ?? "main",
+    traceId: crypto.randomUUID(),
+    ...(plan !== "start-plan" ? { queryId: crypto.randomUUID(), sessionId: crypto.randomUUID() } : {}),
+    querySource,
+    ...extras,
+  });
 }
 
 function collectPassthroughHeaders(req: Request): Record<string, string> {
@@ -181,12 +222,25 @@ export function buildUpstreamHeaderPairs(
   // the client can decode it. Hardcoding "gzip" broke clients (e.g. some Tauri
   // builds) that send `accept-encoding: identity` and cannot auto-decompress.
   const clientAcceptEncoding = clientReq.headers.get("accept-encoding") ?? "gzip";
+  // Official composition order:
+  //   SDK/provider auth + source identity (buildBaseAuthIdentityHeaders)
+  //   → passthrough anthropic-beta (eOn appends to resolved.headers)
+  //   → extra provider/auth headers (captcha etc.)
+  //   → attribution block (K1o appends vSt output last)
+  const base = buildBaseAuthIdentityHeaders(format, cred, identity, plan);
+  // Merge later header layers with BRn semantics (case-insensitive override
+  // moves the replacement to the end of the provider block) before K1o
+  // appends the attribution block last.
+  const merged = mergeModelRequestHeaders(
+    base,
+    collectPassthroughHeaders(clientReq),
+    extraHeaders,
+  );
   return [
     ["content-type", "application/json"],
     ["accept-encoding", clientAcceptEncoding],
-    ...Object.entries(collectPassthroughHeaders(clientReq)),
-    ...Object.entries(buildAuthHeaders(format, cred, identity, plan, clientSession)),
-    ...Object.entries(extraHeaders ?? {}),
+    ...Object.entries(merged),
+    ...Object.entries(buildTraceHeaders(plan, clientSession)),
   ];
 }
 

@@ -12,6 +12,7 @@
  * previous snapshot (or none) and requests go to their original URL after a
  * cooldown. See `_reverse/NOTEPAD.md` "Server-side endpoint remapping".
  */
+import { randomUUID } from "node:crypto";
 import { buildIdentityHeaders, identityCacheKey } from "./identity.js";
 import type { ProxyIdentity } from "../config/types.js";
 
@@ -261,6 +262,7 @@ export class EndpointRoutingService {
     const headers: Record<string, string> = {
       ...buildIdentityHeaders(this.identity),
       Accept: "application/json",
+      "x-request-id": randomUUID(),
     };
     const key = credential ?? this.credential?.();
     if (key) headers["x-api-key"] = key;

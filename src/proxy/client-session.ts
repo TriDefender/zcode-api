@@ -28,10 +28,14 @@ export interface ClientSessionResult {
   sessionId?: string;
   upstreamSessionId?: string;
   /** Explicit x-zcode-session-type override (wins over sessionId-prefix derivation). */
-  sessionType?: "main" | "subagent" | "other";
+  sessionType?: "main" | "subagent" | "side_chat" | "other";
   requestId?: string;
   traceId?: string;
   queryId?: string;
+  /** Attribution inputs resolved from inbound headers/tool history (4.2.0). */
+  querySource?: string;
+  sessionFeatures?: string[];
+  anomalyGuardMarkers?: string[];
 }
 
 interface StoredNode {

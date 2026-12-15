@@ -2,6 +2,7 @@ import { describe, expect, it, afterEach } from "bun:test";
 import {
   HighspeedManager,
   applyHighspeedCardHeaders,
+  buildHighspeedCodingPlanAuthHeaders,
   highspeedLlmUrl,
   isHighspeedCardRejection,
   rewriteBodyModel,
@@ -108,14 +109,16 @@ describe("HighspeedManager", () => {
     expect(calls[0]!.headers.get("x-device-mid")).toBeNull();
   });
 
-  it("sends X-Device-Mid on draws when provided (activity-gate 3001 fix, live 2026-10-12)", async () => {
+  it("never sends X-Device-Mid on draws even when a legacy deviceMid option is provided (4.2.0 IT transport)", async () => {
     const clock = { now: 1_000_000 };
     const calls: DrawCall[] = [];
+    let sentInitHeaders: HeadersInit | undefined;
     const manager = new HighspeedManager({
       origin: "https://zcode.z.ai",
       models: ["glm-5.3"],
       deviceMid: "  e6e1ef31-b69a-496b-8428-ae909abc8904  ",
       fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        sentInitHeaders = init?.headers;
         calls.push({ url: String(input), body: JSON.parse(String(init?.body)) as Record<string, unknown>, headers: new Headers(init?.headers) });
         return drawResponse(hitCard(clock.now));
       }) as unknown as typeof fetch,
@@ -124,7 +127,15 @@ describe("HighspeedManager", () => {
     manager.onRequest("glm-5.3", SESSION_TASK, AUTH);
     await settle();
     expect(calls.length).toBe(1);
-    expect(calls[0]!.headers.get("x-device-mid")).toBe("e6e1ef31-b69a-496b-8428-ae909abc8904");
+    expect(sentInitHeaders).toBeInstanceOf(Headers);
+    expect(calls[0]!.headers.get("x-device-mid")).toBeNull();
+    expect([...calls[0]!.headers.keys()]).toEqual([
+      "authorization",
+      "bigmodel-target-type",
+      "content-type",
+      "x-bigmodel-authorization",
+      "x-request-id",
+    ]);
   });
 
   it("draws synchronously on ignite: the first fetch starts before any await", () => {
@@ -437,6 +448,22 @@ describe("HighspeedManager", () => {
 });
 
 describe("highspeed helpers", () => {
+  it("buildHighspeedCodingPlanAuthHeaders mirrors CT: trim, case-insensitive Bearer, non-empty guards, PERSONAL only", () => {
+    expect(buildHighspeedCodingPlanAuthHeaders({ zcodeJwt: "  jwt  ", codingPlanAuthorization: "  key.secret  " })).toEqual({
+      Authorization: "Bearer jwt",
+      "X-Bigmodel-Authorization": "Bearer key.secret",
+      "Bigmodel-Target-Type": "PERSONAL",
+    });
+    expect(buildHighspeedCodingPlanAuthHeaders({ zcodeJwt: "bearer jwt2", codingPlanAuthorization: "BEARER cp2" })).toEqual({
+      Authorization: "bearer jwt2",
+      "X-Bigmodel-Authorization": "BEARER cp2",
+      "Bigmodel-Target-Type": "PERSONAL",
+    });
+    expect(() => buildHighspeedCodingPlanAuthHeaders({ zcodeJwt: "  ", codingPlanAuthorization: "k" })).toThrow("zcode jwt");
+    expect(() => buildHighspeedCodingPlanAuthHeaders({ zcodeJwt: "j", codingPlanAuthorization: " " })).toThrow("Coding Plan jwt");
+    expect("Bigmodel-Organization" in buildHighspeedCodingPlanAuthHeaders({ zcodeJwt: "j", codingPlanAuthorization: "k" })).toBeFalse();
+  });
+
   it("rewriteBodyModel swaps the model field and tolerates non-JSON", () => {
     expect(rewriteBodyModel('{"model":"glm-5.1","messages":[]}', "glm-5.3-highspeed"))
       .toBe('{"model":"glm-5.3-highspeed","messages":[]}');

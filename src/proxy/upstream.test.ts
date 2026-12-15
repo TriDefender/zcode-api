@@ -4,7 +4,7 @@
 import { describe, it, expect, mock } from "bun:test";
 import { gzipSync } from "node:zlib";
 import { createServer } from "node:net";
-import { buildUpstreamRequest, buildUpstreamHeaderPairs, buildUpstreamURL, buildAuthHeaders } from "./upstream.js";
+import { buildUpstreamRequest, buildUpstreamHeaderPairs, buildUpstreamURL, buildAuthHeaders, mergeModelRequestHeaders } from "./upstream.js";
 import { sendOrderedUpstreamRequest } from "./ordered-transport.js";
 import { buildZcodeTraceHeaders } from "./trace-headers.js";
 import { proxyRequest, errorResponse, shouldUseOrderedTransport, stripAutoDecodedEncoding } from "./handler.js";
@@ -175,7 +175,7 @@ describe("buildAuthHeaders", () => {
     // CL-26: bundle Cm/k0o merges the anthropic SDK identity into the UA.
     expect(h["User-Agent"]).toBe("ZCode/test-1.0.0 ai-sdk/anthropic/3.0.81");
     expect(h["X-ZCode-App-Version"]).toBe("test-1.0.0");
-    expect(h["X-Title"]).toBe("Z Code@cli");
+    expect(h["X-Title"]).toBe("Z Code@electron");
     expect(h["X-ZCode-Agent"]).toBe("glm");
     expect(h["HTTP-Referer"]).toBe("https://zcode.z.ai");
   });
@@ -220,12 +220,13 @@ describe("buildAuthHeaders", () => {
     };
     const h = buildAuthHeaders("anthropic", ZAI_CRED, IDENTITY, "coding-plan", session);
 
-    // Identity part mirrors the bundle's 3.12.3 LLM builder `g6n` (CL-27):
-    // language/timezone always present, X-Release-Channel right after
-    // X-Title, X-ZCode-Agent inline 8th (before platform headers), no
-    // X-Device-Mid. Then trace headers, then auth (dual x-api-key +
-    // Authorization for coding-plan, CL-25).
+    // 4.2.0 official composition: SDK/provider auth (anthropic-version,
+    // x-api-key, Authorization) → source identity (SQc g6n order) →
+    // attribution (vSt order, including x-zcode-query-source).
     expect(Object.keys(h)).toEqual([
+      "anthropic-version",
+      "x-api-key",
+      "authorization",
       "HTTP-Referer",
       "User-Agent",
       "X-ZCode-App-Version",
@@ -241,10 +242,8 @@ describe("buildAuthHeaders", () => {
       "x-zcode-session-type",
       "x-zcode-trace-id",
       "x-query-id",
+      "x-zcode-query-source",
       "x-session-id",
-      "x-api-key",
-      "authorization",
-      "anthropic-version",
     ]);
     expect(h["x-request-id"]).toBe("req_1");
     expect(h["x-zcode-session-type"]).toBe("main");
@@ -252,6 +251,33 @@ describe("buildAuthHeaders", () => {
     expect(h["x-query-id"]).toBe("turn_1");
     expect(h["x-session-id"]).toBe("thread_1");
   });
+  it("appends attribution with query-source and optional session-features/anomaly-guard in official vSt order", () => {
+    const h = buildAuthHeaders("anthropic", ZAI_CRED, IDENTITY, "coding-plan", {
+      requestId: "req_1",
+      traceId: "trace_1",
+      queryId: "query_turn_1",
+      upstreamSessionId: "sess_thread_1",
+      querySource: "main_turn",
+      sessionFeatures: ["tool_search_called", "browser_use"],
+      anomalyGuardMarkers: ["repetition_loop_resend"],
+      action: "enforce",
+      source: "explicit",
+    });
+    expect(Object.keys(h).slice(-8)).toEqual([
+      "x-request-id",
+      "x-zcode-session-type",
+      "x-zcode-trace-id",
+      "x-query-id",
+      "x-zcode-query-source",
+      "x-zcode-session-features",
+      "x-zcode-anomaly-guard",
+      "x-session-id",
+    ]);
+    expect(h["x-zcode-query-source"]).toBe("main_turn");
+    expect(h["x-zcode-session-features"]).toBe("browser_use,tool_search_called");
+    expect(h["x-zcode-anomaly-guard"]).toBe("repetition_loop_resend");
+  });
+
   it("does not stabilize x-session-id for observe-only client sessions", () => {
     const session = { action: "observe" as const, upstreamSessionId: "11111111-1111-4111-8111-111111111111" };
     const h1 = buildAuthHeaders("openai", ZAI_CRED, IDENTITY, "coding-plan", session);
@@ -304,7 +330,7 @@ describe("sendOrderedUpstreamRequest", () => {
       ["HTTP-Referer", "https://zcode.z.ai"],
       ["User-Agent", "ZCode/test-1.0.0"],
       ["X-ZCode-App-Version", "test-1.0.0"],
-      ["X-Title", "Z Code@cli"],
+      ["X-Title", "Z Code@electron"],
       ["X-ZCode-Agent", "glm"],
       ["x-request-id", "req_1"],
       ["x-zcode-trace-id", "trace_1"],
@@ -339,6 +365,64 @@ describe("sendOrderedUpstreamRequest", () => {
     })).rejects.toThrow(/Invalid upstream header name/);
   });
 });
+describe("buildUpstreamHeaderPairs — 4.2.0 official composition order", () => {
+  it("composes auth/identity → passthrough beta → extra headers → attribution block last", () => {
+    const req = makeClientReq("{}", { "anthropic-beta": "client-beta" });
+    const pairs = buildUpstreamHeaderPairs(
+      req,
+      "anthropic",
+      ZAI_CRED,
+      { ...IDENTITY, sourceTitle: "electron" },
+      "coding-plan",
+      { "X-Captcha": "cap" },
+      {
+        requestId: "req_1",
+        traceId: "trace_1",
+        upstreamSessionId: "sess_s",
+        action: "enforce",
+        source: "explicit",
+        querySource: "main_turn",
+        sessionFeatures: ["tool_search_called"],
+      },
+    );
+    const keys = pairs.map(([k]) => k);
+    expect(keys).toEqual([
+      "content-type",
+      "accept-encoding",
+      "anthropic-version",
+      "x-api-key",
+      "authorization",
+      "HTTP-Referer",
+      "User-Agent",
+      "X-ZCode-App-Version",
+      "X-Title",
+      "X-Release-Channel",
+      "X-Client-Language",
+      "X-Client-Timezone",
+      "X-ZCode-Agent",
+      "X-Platform",
+      "X-Os-Category",
+      "X-Os-Version",
+      "anthropic-beta",
+      "X-Captcha",
+      "x-request-id",
+      "x-zcode-session-type",
+      "x-zcode-trace-id",
+      "x-zcode-query-source",
+      "x-zcode-session-features",
+      "x-session-id",
+    ]);
+    expect(new Map(pairs).get("X-Title")).toBe("Z Code@electron");
+  });
+
+  it("mergeModelRequestHeaders mirrors BRn: later case-insensitive override moves to the end", () => {
+    expect(mergeModelRequestHeaders(
+      { "X-Title": "old", a: "1", b: "2" },
+      { "x-title": "new", c: "3" },
+    )).toEqual({ a: "1", b: "2", c: "3", "x-title": "new" });
+  });
+});
+
 describe("buildUpstreamHeaderPairs — accept-encoding forwarding", () => {
   it("forwards the client's accept-encoding when present (e.g. identity)", () => {
     const req = makeClientReq("{}", { "accept-encoding": "identity" });

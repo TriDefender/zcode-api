@@ -80,8 +80,8 @@ models:
 # X-Os-Version) are detected dynamically and are not configured here. All
 # fields below are optional; env vars override YAML, which overrides defaults.
 identity:
-  # X-Title suffix → "Z Code@{sourceTitle}". Default "cli".
-  sourceTitle: "cli"
+  # Legacy/ignored: desktop identity is fixed to X-Title: Z Code@electron.
+  sourceTitle: "electron"
   # HTTP-Referer URL. Default "https://zcode.z.ai".
   refererOrigin: "https://zcode.z.ai"
   # Device identity (X-Device-Mid) — random UUIDv4, generated ONCE and reused

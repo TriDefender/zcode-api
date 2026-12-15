@@ -32,10 +32,13 @@ export interface SessionHeaderContext {
   sessionId?: string;
   upstreamSessionId?: string;
   /** Explicit x-zcode-session-type override (wins over sessionId-prefix derivation). */
-  sessionType?: "main" | "subagent" | "other";
+  sessionType?: "main" | "subagent" | "side_chat" | "other";
   requestId?: string;
   traceId?: string;
   queryId?: string;
+  querySource?: string;
+  sessionFeatures?: string[];
+  anomalyGuardMarkers?: string[];
 }
 
 export function resolveSessionContext(input: ResolveSessionContextInput): ClientSessionResult | undefined {
