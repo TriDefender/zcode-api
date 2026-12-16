@@ -91,9 +91,11 @@ describe("GET /mcp discovery", () => {
     auth.setOAuthCredential(fullCred());
     const resp = await handler(makeConfig(), auth, officialGatewayStub().fetch)(new Request("http://localhost/mcp"));
     expect(resp.status).toBe(200);
-    const body = (await resp.json()) as { endpoint: string; servers: unknown[]; authReady: boolean };
+    const body = (await resp.json()) as { endpoint: string; servers: Array<{ key: string; routeId: string }>; authReady: boolean };
     expect(body.endpoint).toBe("/mcp");
     expect(body.servers.length).toBeGreaterThan(10);
+    expect(body.servers.some((s) => s.key === "pkulaw-law-search" && s.routeId === "pkulaw_mcp/mcp-law-search-service")).toBe(true);
+    expect(body.servers.some((s) => s.key === "wind-analytics" && s.routeId === "wind_mcp/analytics")).toBe(true);
     expect(body.authReady).toBe(true);
   });
 
@@ -139,6 +141,7 @@ describe("POST /mcp — JSON-RPC surface", () => {
     const body = (await resp.json()) as { result: { tools: Array<{ name: string }> } };
     expect(body.result.tools.some((t) => t.name === "wind-stock__quote")).toBe(true);
     expect(body.result.tools.some((t) => t.name === "finance-search__quote")).toBe(true);
+    expect(body.result.tools.some((t) => t.name === "pkulaw-law-search__quote")).toBe(true);
   });
 
   it("tools/call: dispatches with the original tool name", async () => {
@@ -151,7 +154,7 @@ describe("POST /mcp — JSON-RPC surface", () => {
     const body = (await resp.json()) as { result: { content: Array<{ text: string }> } };
     expect(body.result.content[0]!.text).toBe("called:quote");
     const call = stub.calls.filter((c) => c.body.method === "tools/call").at(-1)!;
-    expect(call.url).toContain("/api/v1/mcp/server/finance_tianyancha");
+    expect(call.url).toContain("/api/v1/toolhub/mcp/tianyancha_mcp/mcp");
     expect((call.body.params as { name: string }).name).toBe("quote");
   });
 

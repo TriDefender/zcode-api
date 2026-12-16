@@ -14,7 +14,7 @@
  *                             unavailable plugins are skipped and reported in
  *                             `result._meta.unavailable` (skipping beats
  *                             failing: one paid-gated plugin must not hide
- *                             the other fourteen)
+ *                             the other plugins)
  *   tools/call              → dispatch `{key}__{tool}` to its plugin session;
  *                             one automatic re-initialize on upstream session
  *                             expiry (HTTP 404), then the result passes

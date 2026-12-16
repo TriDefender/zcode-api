@@ -5,8 +5,8 @@
  * What it does (mirrors the ZCode desktop plugin-install dance, minus the
  * installation): fetch marketplace.json → download every plugin.zip → verify
  * sha256 against the marketplace pin → unzip → parse .mcp.json +
- * .zcode-plugin/plugin.json → emit the static server table the gateway serves
- * at /mcp/{server-key}.
+ * .zcode-plugin/plugin.json → emit the static server table served by the
+ * aggregated /mcp endpoint.
  *
  * Run when ZCode ships new plugins, then cut a release:
  *   bun run scripts/regen-mcp-catalogue.ts
@@ -133,9 +133,10 @@ function pickI18n(base: string | undefined, i18n: Record<string, string> | undef
 
 /**
  * Accept only the verified official shape: type http + zcode_official/jwt_token
- * auth + a ${ZCODE_BASE_URL}/api/v1/mcp/server/{route} URL. Anything else
- * (stdio servers, third-party URLs, unknown auth) is reported and skipped —
- * the gateway must never point at origins it cannot trust-inject creds into
+ * auth + a ${ZCODE_BASE_URL}/api/v1/mcp/server/{route} (legacy) or
+ * ${ZCODE_BASE_URL}/api/v1/toolhub/mcp/{provider}/{channel} URL. Anything
+ * else (stdio servers, third-party URLs, unknown auth) is reported and skipped
+ * — the gateway must never point at origins it cannot trust-inject creds into
  * (desktop enforces the same via `official_mcp_origin_untrusted`).
  */
 function extractRoutePath(url: string): { path: string; routeId: string } | null {
@@ -144,15 +145,41 @@ function extractRoutePath(url: string): { path: string; routeId: string } | null
   else {
     try {
       const u = new URL(url);
-      if (OFFICIAL_UPSTREAM_ORIGINS.has(u.origin)) rest = u.pathname;
+      if (OFFICIAL_UPSTREAM_ORIGINS.has(u.origin) && !u.search && !u.hash) rest = u.pathname;
     } catch {
       rest = null;
     }
   }
-  if (!rest || !rest.startsWith("/api/v1/mcp/server/")) return null;
-  const routeId = rest.slice("/api/v1/mcp/server/".length).replace(/\/+$/, "");
-  if (!routeId || routeId.includes("/")) return null;
-  return { path: rest, routeId };
+  if (!rest || rest.includes("?") || rest.includes("#")) return null;
+  if (rest.length > 1 && rest.endsWith("/")) rest = rest.replace(/\/+$/, "");
+  const segment = /^[A-Za-z0-9_-]+$/;
+  if (rest.startsWith("/api/v1/mcp/server/")) {
+    const routeId = rest.slice("/api/v1/mcp/server/".length);
+    if (!segment.test(routeId)) return null;
+    return { path: rest, routeId };
+  }
+  if (rest.startsWith("/api/v1/toolhub/mcp/")) {
+    // ToolHub HTTP MCP pointers: /api/v1/toolhub/mcp/{provider}/{channel}.
+    // routeId keeps the full provider/channel pair (unique across providers;
+    // many channels share generic leaf names such as "default").
+    const routeId = rest.slice("/api/v1/toolhub/mcp/".length);
+    const parts = routeId.split("/");
+    if (parts.length !== 2 || !parts.every((p) => segment.test(p))) return null;
+    return { path: rest, routeId };
+  }
+  return null;
+}
+
+/**
+ * Catalogue keys become /mcp tool-namespace prefixes (`{key}__{tool}`).
+ * Preserve keys that already identify their plugin (`hexin-stock`, `wind-*`,
+ * `tianyancha`, `finance-search`, …) and prefix generic `.mcp.json` keys
+ * (`law`, `case`, `templates`, `patent-value`) with the plugin name so the
+ * aggregated endpoint stays unambiguous and collision-free.
+ */
+function catalogueKey(plugin: string, serverKey: string): string {
+  if (serverKey === plugin || serverKey.startsWith(`${plugin}-`)) return serverKey;
+  return `${plugin}-${serverKey}`;
 }
 
 async function main(): Promise<void> {
@@ -197,22 +224,23 @@ async function main(): Promise<void> {
         }
         const servers = mcp.mcpServers ?? {};
         let any = false;
-        for (const [key, def] of Object.entries(servers)) {
+        for (const [rawKey, def] of Object.entries(servers)) {
           if (def.type !== "http") {
-            warnings.push(`${p.name}/${key}: unsupported type ${String(def.type)} — skipped`);
+            warnings.push(`${p.name}/${rawKey}: unsupported type ${String(def.type)} — skipped`);
             continue;
           }
           if (def.auth?.type !== "zcode_official" || def.auth.provider !== "jwt_token") {
-            warnings.push(`${p.name}/${key}: auth ${String(def.auth?.type)}/${String(def.auth?.provider)} != zcode_official/jwt_token — skipped`);
+            warnings.push(`${p.name}/${rawKey}: auth ${String(def.auth?.type)}/${String(def.auth?.provider)} != zcode_official/jwt_token — skipped`);
             continue;
           }
           const route = def.url ? extractRoutePath(def.url) : null;
           if (!route) {
-            warnings.push(`${p.name}/${key}: url not an official gateway route (${String(def.url)}) — skipped`);
+            warnings.push(`${p.name}/${rawKey}: url not an official gateway route (${String(def.url)}) — skipped`);
             continue;
           }
+          const key = catalogueKey(p.name, rawKey);
           const dup = results.find((r) => r.key === key);
-          if (dup) throw new Error(`server key collision: "${key}" declared by both ${dup.plugin} and ${p.name}`);
+          if (dup) throw new Error(`server key collision: "${key}" (${p.name}/${rawKey}) collides with ${dup.plugin}/${dup.key}`);
           const pluginEntry = findEntry(entries, ".zcode-plugin/plugin.json");
           let meta: MarketplacePlugin = p;
           if (pluginEntry) {

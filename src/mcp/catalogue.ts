@@ -12,11 +12,11 @@
 import raw from "./official-catalogue.json" with { type: "json" };
 
 interface OfficialMcpServerDef {
-  /** mcpServers key from the plugin's .mcp.json — the tool-namespace key in the aggregated /mcp endpoint. */
+  /** Tool-namespace key in the aggregated /mcp endpoint (`{key}__{tool}`); generic .mcp.json keys are plugin-prefixed. */
   key: string;
-  /** Gateway route identifier (path segment after /api/v1/mcp/server/). */
+  /** Gateway route identifier: legacy single segment after /api/v1/mcp/server/, or `{provider}/{channel}` under /api/v1/toolhub/mcp/{provider}/{channel}. */
   routeId: string;
-  /** Upstream path (`/api/v1/mcp/server/{routeId}`), pre-origin. */
+  /** Upstream path (legacy `/api/v1/mcp/server/{routeId}` or ToolHub `/api/v1/toolhub/mcp/{routeId}`), pre-origin. */
   path: string;
   plugin: string;
   version: string;
@@ -68,6 +68,20 @@ function expectStringMap(v: unknown, field: string): Record<string, string> {
   return out;
 }
 
+const LEGACY_MCP_PREFIX = "/api/v1/mcp/server/";
+const TOOLHUB_MCP_PREFIX = "/api/v1/toolhub/mcp/";
+const ROUTE_SEGMENT_RE = /^[A-Za-z0-9_-]+$/;
+
+/** Canonical official gateway paths accepted by the catalogue loader. */
+export function cataloguePathError(path: string, routeId: string): string | null {
+  if (path === `${LEGACY_MCP_PREFIX}${routeId}` && ROUTE_SEGMENT_RE.test(routeId)) return null;
+  if (path === `${TOOLHUB_MCP_PREFIX}${routeId}`) {
+    const parts = routeId.split("/");
+    if (parts.length === 2 && parts.every((part) => ROUTE_SEGMENT_RE.test(part))) return null;
+  }
+  return `not a canonical official gateway path (expected ${LEGACY_MCP_PREFIX}{routeId} or ${TOOLHUB_MCP_PREFIX}{provider}/{channel})`;
+}
+
 function parseServer(entry: RawServer, index: number): OfficialMcpServerDef {
   const at = `servers[${index}]`;
   const def: OfficialMcpServerDef = {
@@ -82,8 +96,9 @@ function parseServer(entry: RawServer, index: number): OfficialMcpServerDef {
     description: expectStringMap(entry.description, `${at}.description`),
   };
   if (entry.category !== undefined) def.category = expectString(entry.category, `${at}.category`);
-  if (!def.path.startsWith("/api/v1/mcp/server/") || def.path !== `/api/v1/mcp/server/${def.routeId}`) {
-    throw new Error(`official-catalogue.json: ${at}.path "${def.path}" is not the canonical /api/v1/mcp/server/{routeId} form`);
+  const pathError = cataloguePathError(def.path, def.routeId);
+  if (pathError) {
+    throw new Error(`official-catalogue.json: ${at}.path "${def.path}" / routeId "${def.routeId}" ${pathError}`);
   }
   return def;
 }
@@ -93,6 +108,13 @@ if (!Array.isArray(rawServers)) {
   throw new Error("official-catalogue.json: \"servers\" must be an array (regen with scripts/regen-mcp-catalogue.ts)");
 }
 const servers = rawServers.map((s, index) => parseServer(s as RawServer, index));
+const seenKeys = new Set<string>();
+for (const def of servers) {
+  if (seenKeys.has(def.key)) {
+    throw new Error(`official-catalogue.json: duplicate server key "${def.key}" (regen with scripts/regen-mcp-catalogue.ts)`);
+  }
+  seenKeys.add(def.key);
+}
 
 export const OFFICIAL_MCP_CATALOGUE: OfficialMcpCatalogue = {
   generatedAt: expectString((raw as { generatedAt?: unknown }).generatedAt, "generatedAt"),

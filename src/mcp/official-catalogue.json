@@ -1,32 +1,50 @@
 {
-  "generatedAt": "2026-09-25T15:20:02.957Z",
+  "generatedAt": "2026-12-15T23:46:36.672Z",
   "marketplaceUrl": "https://cdn-zcode.z.ai/zcode/official-plugin/marketplace.json",
   "defaultUpstreamOrigin": "https://zcode.z.ai",
   "servers": [
     {
-      "key": "finance-search",
-      "routeId": "finance_search",
-      "path": "/api/v1/mcp/server/finance_search",
-      "plugin": "finance-search",
-      "version": "0.1.0",
+      "key": "fatianshi-templates",
+      "routeId": "fatianshi_mcp/template",
+      "path": "/api/v1/toolhub/mcp/fatianshi_mcp/template",
+      "plugin": "fatianshi",
+      "version": "0.1.1",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
-        "en": "Financial Aggregated Search",
-        "zh-CN": "金融聚合搜索"
+        "en": "FaTianShi",
+        "zh-CN": "法天使"
       },
       "description": {
-        "en": "MCP services for SEC EDGAR filing search and financial web and news search.",
-        "zh-CN": "SEC EDGAR 文件检索与财经网页、新闻搜索 MCP 服务。"
+        "en": "Find Chinese contract templates in FaTianShi and prepare documents from a selected template.",
+        "zh-CN": "检索法天使合同模板，按所选模板准备合同文件。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "finance-search",
+      "routeId": "finance_search_mcp/default",
+      "path": "/api/v1/toolhub/mcp/finance_search_mcp/default",
+      "plugin": "finance-search",
+      "version": "0.2.2",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "Financial Search",
+        "zh-CN": "金融垂搜"
+      },
+      "description": {
+        "en": "MCP service for financial web, news, and research-material search.",
+        "zh-CN": "金融网页、新闻与研究材料的垂直搜索 MCP 服务。"
       },
       "category": "finance"
     },
     {
       "key": "hexin-bond",
-      "routeId": "finance_hexin_bond",
-      "path": "/api/v1/mcp/server/finance_hexin_bond",
+      "routeId": "ifind_mcp/bond",
+      "path": "/api/v1/toolhub/mcp/ifind_mcp/bond",
       "plugin": "hexin",
-      "version": "0.1.0",
+      "version": "0.1.2",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
@@ -41,10 +59,10 @@
     },
     {
       "key": "hexin-fund",
-      "routeId": "finance_hexin_fund",
-      "path": "/api/v1/mcp/server/finance_hexin_fund",
+      "routeId": "ifind_mcp/fund",
+      "path": "/api/v1/toolhub/mcp/ifind_mcp/fund",
       "plugin": "hexin",
-      "version": "0.1.0",
+      "version": "0.1.2",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
@@ -59,10 +77,10 @@
     },
     {
       "key": "hexin-global-stock",
-      "routeId": "finance_hexin_global_stock",
-      "path": "/api/v1/mcp/server/finance_hexin_global_stock",
+      "routeId": "ifind_mcp/global-stock",
+      "path": "/api/v1/toolhub/mcp/ifind_mcp/global-stock",
       "plugin": "hexin",
-      "version": "0.1.0",
+      "version": "0.1.2",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
@@ -77,10 +95,10 @@
     },
     {
       "key": "hexin-index",
-      "routeId": "finance_hexin_index",
-      "path": "/api/v1/mcp/server/finance_hexin_index",
+      "routeId": "ifind_mcp/index",
+      "path": "/api/v1/toolhub/mcp/ifind_mcp/index",
       "plugin": "hexin",
-      "version": "0.1.0",
+      "version": "0.1.2",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
@@ -95,10 +113,10 @@
     },
     {
       "key": "hexin-stock",
-      "routeId": "finance_hexin_stock",
-      "path": "/api/v1/mcp/server/finance_hexin_stock",
+      "routeId": "ifind_mcp/stock",
+      "path": "/api/v1/toolhub/mcp/ifind_mcp/stock",
       "plugin": "hexin",
-      "version": "0.1.0",
+      "version": "0.1.2",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
@@ -112,29 +130,227 @@
       "category": "finance"
     },
     {
-      "key": "sec-search",
-      "routeId": "finance_sec_search",
-      "path": "/api/v1/mcp/server/finance_sec_search",
-      "plugin": "finance-search",
+      "key": "jianwei",
+      "routeId": "jianwei_mcp/default",
+      "path": "/api/v1/toolhub/mcp/jianwei_mcp/default",
+      "plugin": "jianwei",
+      "version": "0.1.1",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "Jianwei Data",
+        "zh-CN": "见微数据"
+      },
+      "description": {
+        "en": "Search company and bond announcements and IPO review records in Jianwei Data.",
+        "zh-CN": "检索见微数据的上市公司与债券公告，以及 IPO 审核记录。"
+      },
+      "category": "finance"
+    },
+    {
+      "key": "mozlen",
+      "routeId": "mozlen_mcp/default",
+      "path": "/api/v1/toolhub/mcp/mozlen_mcp/default",
+      "plugin": "mozlen",
       "version": "0.1.0",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
-        "en": "Financial Aggregated Search",
-        "zh-CN": "金融聚合搜索"
+        "en": "Mozlen Trademark",
+        "zh-CN": "摩知轮"
       },
       "description": {
-        "en": "MCP services for SEC EDGAR filing search and financial web and news search.",
-        "zh-CN": "SEC EDGAR 文件检索与财经网页、新闻搜索 MCP 服务。"
+        "en": "Query China trademark filings, similarity, status, and IP portfolio data in Mozlen via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 检索摩知轮商标信息、近似商标、权利状态与知识产权数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "pkulaw-articles",
+      "routeId": "pkulaw_mcp/mcp-fatiao",
+      "path": "/api/v1/toolhub/mcp/pkulaw_mcp/mcp-fatiao",
+      "plugin": "pkulaw",
+      "version": "0.1.1",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PKULaw",
+        "zh-CN": "北大法宝"
+      },
+      "description": {
+        "en": "Search Chinese laws, articles and cases in PKULaw and check legal citations.",
+        "zh-CN": "使用北大法宝检索法规、条文与案例，核对法律引用。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "pkulaw-case-keyword",
+      "routeId": "pkulaw_mcp/mcp-case",
+      "path": "/api/v1/toolhub/mcp/pkulaw_mcp/mcp-case",
+      "plugin": "pkulaw",
+      "version": "0.1.1",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PKULaw",
+        "zh-CN": "北大法宝"
+      },
+      "description": {
+        "en": "Search Chinese laws, articles and cases in PKULaw and check legal citations.",
+        "zh-CN": "使用北大法宝检索法规、条文与案例，核对法律引用。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "pkulaw-case-numbers",
+      "routeId": "pkulaw_mcp/case_number_recognition",
+      "path": "/api/v1/toolhub/mcp/pkulaw_mcp/case_number_recognition",
+      "plugin": "pkulaw",
+      "version": "0.1.1",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PKULaw",
+        "zh-CN": "北大法宝"
+      },
+      "description": {
+        "en": "Search Chinese laws, articles and cases in PKULaw and check legal citations.",
+        "zh-CN": "使用北大法宝检索法规、条文与案例，核对法律引用。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "pkulaw-case-search",
+      "routeId": "pkulaw_mcp/mcp-case-search-service",
+      "path": "/api/v1/toolhub/mcp/pkulaw_mcp/mcp-case-search-service",
+      "plugin": "pkulaw",
+      "version": "0.1.1",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PKULaw",
+        "zh-CN": "北大法宝"
+      },
+      "description": {
+        "en": "Search Chinese laws, articles and cases in PKULaw and check legal citations.",
+        "zh-CN": "使用北大法宝检索法规、条文与案例，核对法律引用。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "pkulaw-citation-check",
+      "routeId": "pkulaw_mcp/pku_citation_validator",
+      "path": "/api/v1/toolhub/mcp/pkulaw_mcp/pku_citation_validator",
+      "plugin": "pkulaw",
+      "version": "0.1.1",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PKULaw",
+        "zh-CN": "北大法宝"
+      },
+      "description": {
+        "en": "Search Chinese laws, articles and cases in PKULaw and check legal citations.",
+        "zh-CN": "使用北大法宝检索法规、条文与案例，核对法律引用。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "pkulaw-citation-links",
+      "routeId": "pkulaw_mcp/add-doc-link",
+      "path": "/api/v1/toolhub/mcp/pkulaw_mcp/add-doc-link",
+      "plugin": "pkulaw",
+      "version": "0.1.1",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PKULaw",
+        "zh-CN": "北大法宝"
+      },
+      "description": {
+        "en": "Search Chinese laws, articles and cases in PKULaw and check legal citations.",
+        "zh-CN": "使用北大法宝检索法规、条文与案例，核对法律引用。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "pkulaw-law-citations",
+      "routeId": "pkulaw_mcp/law_recognition",
+      "path": "/api/v1/toolhub/mcp/pkulaw_mcp/law_recognition",
+      "plugin": "pkulaw",
+      "version": "0.1.1",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PKULaw",
+        "zh-CN": "北大法宝"
+      },
+      "description": {
+        "en": "Search Chinese laws, articles and cases in PKULaw and check legal citations.",
+        "zh-CN": "使用北大法宝检索法规、条文与案例，核对法律引用。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "pkulaw-law-keyword",
+      "routeId": "pkulaw_mcp/mcp-law",
+      "path": "/api/v1/toolhub/mcp/pkulaw_mcp/mcp-law",
+      "plugin": "pkulaw",
+      "version": "0.1.1",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PKULaw",
+        "zh-CN": "北大法宝"
+      },
+      "description": {
+        "en": "Search Chinese laws, articles and cases in PKULaw and check legal citations.",
+        "zh-CN": "使用北大法宝检索法规、条文与案例，核对法律引用。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "pkulaw-law-search",
+      "routeId": "pkulaw_mcp/mcp-law-search-service",
+      "path": "/api/v1/toolhub/mcp/pkulaw_mcp/mcp-law-search-service",
+      "plugin": "pkulaw",
+      "version": "0.1.1",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PKULaw",
+        "zh-CN": "北大法宝"
+      },
+      "description": {
+        "en": "Search Chinese laws, articles and cases in PKULaw and check legal citations.",
+        "zh-CN": "使用北大法宝检索法规、条文与案例，核对法律引用。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "sec-search",
+      "routeId": "sec_search_mcp/default",
+      "path": "/api/v1/toolhub/mcp/sec_search_mcp/default",
+      "plugin": "sec-search",
+      "version": "0.1.1",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "SEC",
+        "zh-CN": "SEC"
+      },
+      "description": {
+        "en": "MCP service for SEC EDGAR filing search and public-company disclosures.",
+        "zh-CN": "SEC EDGAR 美股申报文件与上市公司披露检索 MCP 服务。"
       },
       "category": "finance"
     },
     {
       "key": "tianyancha",
-      "routeId": "finance_tianyancha",
-      "path": "/api/v1/mcp/server/finance_tianyancha",
+      "routeId": "tianyancha_mcp/mcp",
+      "path": "/api/v1/toolhub/mcp/tianyancha_mcp/mcp",
       "plugin": "tianyancha",
-      "version": "0.1.0",
+      "version": "0.1.2",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
@@ -166,11 +382,11 @@
       "category": "media"
     },
     {
-      "key": "wind-bond",
-      "routeId": "finance_wind_bond",
-      "path": "/api/v1/mcp/server/finance_wind_bond",
+      "key": "wind-analytics",
+      "routeId": "wind_mcp/analytics",
+      "path": "/api/v1/toolhub/mcp/wind_mcp/analytics",
       "plugin": "wind",
-      "version": "0.1.0",
+      "version": "0.2.2",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
@@ -178,17 +394,35 @@
         "zh-CN": "Wind 万得"
       },
       "description": {
-        "en": "MCP services for Wind stock, global stock, index, fund, bond, economic, and document data.",
-        "zh-CN": "万得股票、海外股票、指数、基金、债券、宏观经济与公告研报数据 MCP 服务。"
+        "en": "MCP services for Wind stock, index, fund, bond, economic, document, and analytics data.",
+        "zh-CN": "万得股票、指数、基金、债券、宏观经济、公告研报与分析指标 MCP 服务。"
+      },
+      "category": "finance"
+    },
+    {
+      "key": "wind-bond",
+      "routeId": "wind_mcp/bond",
+      "path": "/api/v1/toolhub/mcp/wind_mcp/bond",
+      "plugin": "wind",
+      "version": "0.2.2",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "Wind",
+        "zh-CN": "Wind 万得"
+      },
+      "description": {
+        "en": "MCP services for Wind stock, index, fund, bond, economic, document, and analytics data.",
+        "zh-CN": "万得股票、指数、基金、债券、宏观经济、公告研报与分析指标 MCP 服务。"
       },
       "category": "finance"
     },
     {
       "key": "wind-docs",
-      "routeId": "finance_wind_docs",
-      "path": "/api/v1/mcp/server/finance_wind_docs",
+      "routeId": "wind_mcp/financial-docs",
+      "path": "/api/v1/toolhub/mcp/wind_mcp/financial-docs",
       "plugin": "wind",
-      "version": "0.1.0",
+      "version": "0.2.2",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
@@ -196,17 +430,17 @@
         "zh-CN": "Wind 万得"
       },
       "description": {
-        "en": "MCP services for Wind stock, global stock, index, fund, bond, economic, and document data.",
-        "zh-CN": "万得股票、海外股票、指数、基金、债券、宏观经济与公告研报数据 MCP 服务。"
+        "en": "MCP services for Wind stock, index, fund, bond, economic, document, and analytics data.",
+        "zh-CN": "万得股票、指数、基金、债券、宏观经济、公告研报与分析指标 MCP 服务。"
       },
       "category": "finance"
     },
     {
       "key": "wind-economic",
-      "routeId": "finance_wind_economic",
-      "path": "/api/v1/mcp/server/finance_wind_economic",
+      "routeId": "wind_mcp/economic",
+      "path": "/api/v1/toolhub/mcp/wind_mcp/economic",
       "plugin": "wind",
-      "version": "0.1.0",
+      "version": "0.2.2",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
@@ -214,17 +448,17 @@
         "zh-CN": "Wind 万得"
       },
       "description": {
-        "en": "MCP services for Wind stock, global stock, index, fund, bond, economic, and document data.",
-        "zh-CN": "万得股票、海外股票、指数、基金、债券、宏观经济与公告研报数据 MCP 服务。"
+        "en": "MCP services for Wind stock, index, fund, bond, economic, document, and analytics data.",
+        "zh-CN": "万得股票、指数、基金、债券、宏观经济、公告研报与分析指标 MCP 服务。"
       },
       "category": "finance"
     },
     {
       "key": "wind-fund",
-      "routeId": "finance_wind_fund",
-      "path": "/api/v1/mcp/server/finance_wind_fund",
+      "routeId": "wind_mcp/fund",
+      "path": "/api/v1/toolhub/mcp/wind_mcp/fund",
       "plugin": "wind",
-      "version": "0.1.0",
+      "version": "0.2.2",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
@@ -232,35 +466,17 @@
         "zh-CN": "Wind 万得"
       },
       "description": {
-        "en": "MCP services for Wind stock, global stock, index, fund, bond, economic, and document data.",
-        "zh-CN": "万得股票、海外股票、指数、基金、债券、宏观经济与公告研报数据 MCP 服务。"
-      },
-      "category": "finance"
-    },
-    {
-      "key": "wind-global-stock",
-      "routeId": "finance_wind_global_stock",
-      "path": "/api/v1/mcp/server/finance_wind_global_stock",
-      "plugin": "wind",
-      "version": "0.1.0",
-      "marketplace": "zcode-plugins-official",
-      "requiresPaidPlan": true,
-      "displayName": {
-        "en": "Wind",
-        "zh-CN": "Wind 万得"
-      },
-      "description": {
-        "en": "MCP services for Wind stock, global stock, index, fund, bond, economic, and document data.",
-        "zh-CN": "万得股票、海外股票、指数、基金、债券、宏观经济与公告研报数据 MCP 服务。"
+        "en": "MCP services for Wind stock, index, fund, bond, economic, document, and analytics data.",
+        "zh-CN": "万得股票、指数、基金、债券、宏观经济、公告研报与分析指标 MCP 服务。"
       },
       "category": "finance"
     },
     {
       "key": "wind-index",
-      "routeId": "finance_wind_index",
-      "path": "/api/v1/mcp/server/finance_wind_index",
+      "routeId": "wind_mcp/index",
+      "path": "/api/v1/toolhub/mcp/wind_mcp/index",
       "plugin": "wind",
-      "version": "0.1.0",
+      "version": "0.2.2",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
@@ -268,17 +484,17 @@
         "zh-CN": "Wind 万得"
       },
       "description": {
-        "en": "MCP services for Wind stock, global stock, index, fund, bond, economic, and document data.",
-        "zh-CN": "万得股票、海外股票、指数、基金、债券、宏观经济与公告研报数据 MCP 服务。"
+        "en": "MCP services for Wind stock, index, fund, bond, economic, document, and analytics data.",
+        "zh-CN": "万得股票、指数、基金、债券、宏观经济、公告研报与分析指标 MCP 服务。"
       },
       "category": "finance"
     },
     {
       "key": "wind-stock",
-      "routeId": "finance_wind_stock",
-      "path": "/api/v1/mcp/server/finance_wind_stock",
+      "routeId": "wind_mcp/stock",
+      "path": "/api/v1/toolhub/mcp/wind_mcp/stock",
       "plugin": "wind",
-      "version": "0.1.0",
+      "version": "0.2.2",
       "marketplace": "zcode-plugins-official",
       "requiresPaidPlan": true,
       "displayName": {
@@ -286,10 +502,298 @@
         "zh-CN": "Wind 万得"
       },
       "description": {
-        "en": "MCP services for Wind stock, global stock, index, fund, bond, economic, and document data.",
-        "zh-CN": "万得股票、海外股票、指数、基金、债券、宏观经济与公告研报数据 MCP 服务。"
+        "en": "MCP services for Wind stock, index, fund, bond, economic, document, and analytics data.",
+        "zh-CN": "万得股票、指数、基金、债券、宏观经济、公告研报与分析指标 MCP 服务。"
       },
       "category": "finance"
+    },
+    {
+      "key": "yuandian-case",
+      "routeId": "yuandian_mcp/case",
+      "path": "/api/v1/toolhub/mcp/yuandian_mcp/case",
+      "plugin": "yuandian",
+      "version": "0.1.1",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "YuanDian",
+        "zh-CN": "法律元典"
+      },
+      "description": {
+        "en": "Search Chinese laws and case documents in YuanDian.",
+        "zh-CN": "使用法律元典检索法律法规与案例文书。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "yuandian-law",
+      "routeId": "yuandian_mcp/law",
+      "path": "/api/v1/toolhub/mcp/yuandian_mcp/law",
+      "plugin": "yuandian",
+      "version": "0.1.1",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "YuanDian",
+        "zh-CN": "法律元典"
+      },
+      "description": {
+        "en": "Search Chinese laws and case documents in YuanDian.",
+        "zh-CN": "使用法律元典检索法律法规与案例文书。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-document-processing",
+      "routeId": "zhihuiya_mcp/document-processing",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/document-processing",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-intangible-assets",
+      "routeId": "zhihuiya_mcp/intangible-assets",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/intangible-assets",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-landscape-projects",
+      "routeId": "zhihuiya_mcp/landscape-projects",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/landscape-projects",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-patent-analysis",
+      "routeId": "zhihuiya_mcp/patent-analysis",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/patent-analysis",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-patent-briefing",
+      "routeId": "zhihuiya_mcp/patent-briefing",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/patent-briefing",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-patent-dispute",
+      "routeId": "zhihuiya_mcp/patent-dispute",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/patent-dispute",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-patent-landscape",
+      "routeId": "zhihuiya_mcp/patent-landscape",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/patent-landscape",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-patent-mining",
+      "routeId": "zhihuiya_mcp/patent-mining",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/patent-mining",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-patent-value",
+      "routeId": "zhihuiya_mcp/patent-value",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/patent-value",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-patent-visual",
+      "routeId": "zhihuiya_mcp/patent-visual",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/patent-visual",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-patsnap-analytics",
+      "routeId": "zhihuiya_mcp/patsnap-analytics",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/patsnap-analytics",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-patsnap-web-search",
+      "routeId": "zhihuiya_mcp/patsnap-web-search",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/patsnap-web-search",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-patsnap-workspace",
+      "routeId": "zhihuiya_mcp/patsnap-workspace",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/patsnap-workspace",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
+    },
+    {
+      "key": "zhihuiya-s-telecom-mcp-tools",
+      "routeId": "zhihuiya_mcp/s-telecom-mcp-tools",
+      "path": "/api/v1/toolhub/mcp/zhihuiya_mcp/s-telecom-mcp-tools",
+      "plugin": "zhihuiya",
+      "version": "0.1.0",
+      "marketplace": "zcode-plugins-official",
+      "requiresPaidPlan": true,
+      "displayName": {
+        "en": "PatSnap (Zhihuiya)",
+        "zh-CN": "智慧芽"
+      },
+      "description": {
+        "en": "Search global patents, patent valuation, dispute risk, landscape analytics, and intangible assets in PatSnap (Zhihuiya) via ZCode ToolHub.",
+        "zh-CN": "通过 ZCode ToolHub 接入智慧芽全球专利检索、专利价值与诉讼分析、技术全景及无形资产数据。"
+      },
+      "category": "legal"
     }
   ]
 }

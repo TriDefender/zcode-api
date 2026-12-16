@@ -19,10 +19,18 @@ const AUTH = buildOfficialMcpAuthHeaders({
 const PLUGIN_COUNT = OFFICIAL_MCP_CATALOGUE.servers.length;
 
 interface RecordedCall {
+  path: string;
   routeId: string;
   method: string;
   params: unknown;
   sessionHeader: string | undefined;
+}
+
+function gatewayRouteId(pathname: string): string {
+  for (const prefix of ["/api/v1/mcp/server/", "/api/v1/toolhub/mcp/"]) {
+    if (pathname.startsWith(prefix)) return pathname.slice(prefix.length);
+  }
+  return pathname;
 }
 
 interface StubOptions {
@@ -41,11 +49,12 @@ function upstreamStub(opts: StubOptions = {}) {
     new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json", ...headers } });
   const impl = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
-    const routeId = url.pathname.split("/").pop() ?? "";
+    const routeId = gatewayRouteId(url.pathname);
+    const sessionId = `sess-${routeId.replace(/\//g, "_")}`;
     if (init?.method === "DELETE") return new Response(null, { status: 202 });
     const body = init?.body ? (JSON.parse(String(init.body)) as { id?: unknown; method?: string; params?: unknown }) : {};
     const headers = (init?.headers ?? {}) as Record<string, string>;
-    calls.push({ routeId, method: body.method ?? "?", params: body.params, sessionHeader: headers["mcp-session-id"] });
+    calls.push({ path: url.pathname, routeId, method: body.method ?? "?", params: body.params, sessionHeader: headers["mcp-session-id"] });
     if (body.method === "initialize") {
       if (opts.failInit?.has(routeId)) return new Response("forbidden", { status: 403 });
       const payload = {
@@ -56,10 +65,10 @@ function upstreamStub(opts: StubOptions = {}) {
       if (opts.sseInitialize) {
         return new Response(`data: ${JSON.stringify(payload)}\n\n`, {
           status: 200,
-          headers: { "content-type": "text/event-stream", "mcp-session-id": `sess-${routeId}` },
+          headers: { "content-type": "text/event-stream", "mcp-session-id": sessionId },
         });
       }
-      return json(payload, { "mcp-session-id": `sess-${routeId}` });
+      return json(payload, { "mcp-session-id": sessionId });
     }
     if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
     if (body.method === "tools/list") {
@@ -126,6 +135,9 @@ describe("McpAggregateServer — tools/list aggregation", () => {
     expect(tools).toHaveLength(PLUGIN_COUNT);
     expect(tools.map((t) => t.name)).toContain("wind-stock__quote");
     expect(tools.map((t) => t.name)).toContain("finance-search__quote");
+    expect(tools.map((t) => t.name)).toContain("pkulaw-law-search__quote");
+    expect(tools.map((t) => t.name)).toContain("zhihuiya-patent-value__quote");
+    expect(tools.map((t) => t.name)).toContain("jianwei__quote");
     expect(_meta).toBeUndefined();
     // one initialize + one tools/list per plugin
     expect(stub.calls.filter((c) => c.method === "initialize")).toHaveLength(PLUGIN_COUNT);
@@ -141,17 +153,17 @@ describe("McpAggregateServer — tools/list aggregation", () => {
   });
 
   it("degrades a failing plugin to _meta.unavailable with TTL backoff (no hammering)", async () => {
-    const stub = upstreamStub({ failInit: new Set(["finance_tianyancha"]) });
+    const stub = upstreamStub({ failInit: new Set(["tianyancha_mcp/mcp"]) });
     const server = makeServer(stub.fetch);
     const first = await toolsList(server);
     expect(first.tools).toHaveLength(PLUGIN_COUNT - 1);
     expect(first._meta?.unavailable).toEqual([{ key: "tianyancha", reason: expect.stringContaining("403") }]);
     await toolsList(server); // within TTL — the failing plugin is NOT re-probed
-    expect(stub.calls.filter((c) => c.routeId === "finance_tianyancha" && c.method === "initialize")).toHaveLength(1);
+    expect(stub.calls.filter((c) => c.routeId === "tianyancha_mcp/mcp" && c.method === "initialize")).toHaveLength(1);
   });
 
   it("re-probes an unavailable plugin once the TTL lapses", async () => {
-    const fail = new Set(["finance_tianyancha"]);
+    const fail = new Set(["tianyancha_mcp/mcp"]);
     const stub = upstreamStub({ failInit: fail });
     const server = makeServer(stub.fetch, 40);
     const first = await toolsList(server);
@@ -177,9 +189,10 @@ describe("McpAggregateServer — tools/call dispatch", () => {
     await toolsList(server);
     const out = await server.handle(msg(2, "tools/call", { name: "wind-stock__quote", arguments: { symbol: "600519" } }));
     const call = stub.calls.filter((c) => c.method === "tools/call").at(-1)!;
-    expect(call.routeId).toBe("finance_wind_stock");
+    expect(call.routeId).toBe("wind_mcp/stock");
+    expect(call.path).toBe("/api/v1/toolhub/mcp/wind_mcp/stock");
     expect(call.params).toEqual({ name: "quote", arguments: { symbol: "600519" } });
-    expect(call.sessionHeader).toBe("sess-finance_wind_stock");
+    expect(call.sessionHeader).toBe("sess-wind_mcp_stock");
     const result = (out as { message: { result: { content: Array<{ text: string }> } } }).message.result;
     expect(result.content[0]!.text).toBe("called:quote");
   });
@@ -190,8 +203,17 @@ describe("McpAggregateServer — tools/call dispatch", () => {
     const out = await server.handle(msg(2, "tools/call", { name: "wind-stock__quote", arguments: {} }));
     const result = (out as { message: { result: { content: Array<{ text: string }> } } }).message.result;
     expect(result.content[0]!.text).toBe("called:quote");
-    const inits = stub.calls.filter((c) => c.routeId === "finance_wind_stock" && c.method === "initialize");
+    const inits = stub.calls.filter((c) => c.routeId === "wind_mcp/stock" && c.method === "initialize");
     expect(inits).toHaveLength(2); // original + one re-init after the 404
+  });
+
+  it("routes legal ToolHub plugin calls to their provider/channel path", async () => {
+    const stub = upstreamStub();
+    const server = makeServer(stub.fetch);
+    await server.handle(msg(2, "tools/call", { name: "pkulaw-law-search__quote", arguments: {} }));
+    const call = stub.calls.filter((c) => c.method === "tools/call").at(-1)!;
+    expect(call.path).toBe("/api/v1/toolhub/mcp/pkulaw_mcp/mcp-law-search-service");
+    expect(call.routeId).toBe("pkulaw_mcp/mcp-law-search-service");
   });
 
   it("preserves upstream JSON-RPC error codes (e.g. 3101 plan errors)", async () => {

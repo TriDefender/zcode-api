@@ -1,8 +1,9 @@
 /**
  * Official plugin-MCP upstream client: structured JSON-RPC calls against
- * Z.AI's official gateway (`{origin}/api/v1/mcp/server/{routeId}`), replacing
- * the old blind `/mcp/{key}` passthrough relay with the aggregated `/mcp`
- * endpoint (one URL, all tools — see aggregate.ts).
+ * Z.AI's official gateway (legacy `{origin}/api/v1/mcp/server/{routeId}` or
+ * ToolHub `{origin}/api/v1/toolhub/mcp/{provider}/{channel}`), replacing the
+ * old blind `/mcp/{key}` passthrough relay with the aggregated `/mcp` endpoint
+ * (one URL, all tools — see aggregate.ts).
  *
  * Header contract — LIVE-VERIFIED 2026-09-25 against
  * `https://zcode.z.ai/api/v1/mcp/server/finance_tianyancha` (initialize →
@@ -19,6 +20,10 @@
  * the gateway with JSON-RPC 3101 "coding plan is required", so start-plan
  * credentials cannot serve this plane at all (routes surface that as 400
  * `mcp_plan_unsupported`, mirroring the async-route pattern).
+ *
+ * 2026-12-15: finance/legal ToolHub pointer plugins use the same auth trio
+ * against `{origin}/api/v1/toolhub/mcp/{provider}/{channel}`; catalogue
+ * `path` carries the full pre-origin path for both route families.
  *
  * @see _reverse/NOTEPAD.md "Official plugin MCP"
  */
@@ -104,9 +109,9 @@ const MAX_TOOLS_PAGES = 10;
 
 /** Identity of one official plugin endpoint (from the build-time catalogue). */
 export interface OfficialMcpTarget {
-  /** Gateway route identifier (path segment after /api/v1/mcp/server/). */
+  /** Gateway route identifier (legacy segment or ToolHub `{provider}/{channel}`). */
   routeId: string;
-  /** Upstream path (`/api/v1/mcp/server/{routeId}`), pre-origin. */
+  /** Upstream path (`/api/v1/mcp/server/{routeId}` or `/api/v1/toolhub/mcp/{routeId}`), pre-origin. */
   path: string;
 }
 
