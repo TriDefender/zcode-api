@@ -22,6 +22,7 @@ import { loadCredential } from "../auth/store.js";
 import { buildIdentityHeaders, normalizePrintableHeaderValue } from "../proxy/identity.js";
 import { inspectJwt } from "../auth/jwt-age.js";
 import { credentialString, type Credential } from "../auth/types.js";
+import { resolveEffectiveCredential, type ProjectTokenDeps } from "../auth/project-token.js";
 import type { ProxyConfig } from "../config/types.js";
 import { errorResponse } from "../proxy/handler.js";
 
@@ -156,11 +157,17 @@ export async function collectQuotaSnapshot(
   config: ProxyConfig,
   fetchImpl: typeof fetch = fetch,
   loadCredentialImpl: typeof loadCredential = loadCredential,
+  projectTokenDeps?: ProjectTokenDeps,
 ): Promise<QuotaSnapshot> {
-  const cred = await loadCredentialImpl();
-  if (!cred) {
+  const storedCred = await loadCredentialImpl();
+  if (!storedCred) {
     throw new Error("not logged in (run: zcode-proxy auth login)");
   }
+  // 4.2.1 parity: the monitor plane carries the minted project_access JWT
+  // (official `resolveCurrent(reason:"usage").apiKey`), not the raw stored
+  // apiKeyId. Routes quota used to read the store directly and bypass
+  // AuthManager's derived credential — new logins (no secret) sent a bare id.
+  const cred = await resolveEffectiveCredential(storedCred, projectTokenDeps);
   const jwtInfo = cred.jwt ? inspectJwt(cred.jwt) : null;
   const jwt = jwtInfo
     ? { ageHours: Number(jwtInfo.ageHours.toFixed(2)), issuedAt: jwtInfo.iat }
@@ -204,8 +211,9 @@ export async function collectQuotaSnapshot(
   }
 
   // Coding plane: same contract the official usage panel uses for individual
-  // coding plans (`authorization` = the raw API key, personal scope — no team
-  // headers, no `?type=2`). Failures degrade to null like the official
+  // coding plans (`authorization` = the effective credential — project_access
+  // JWT on 4.2.1 logins, legacy apiKey[.secret] otherwise; personal scope — no
+  // team headers, no `?type=2`). Failures degrade to null like the official
   // `fetchQuota().catch(() => null)`, never killing the credits data.
   let codingPlan: QuotaCodingPlan | null = null;
   const cOrigin = codingOrigin(config, cred.provider);

@@ -283,7 +283,7 @@ async function main(): Promise<void> {
       routeId: "video_edit",
       path: "/api/v1/mcp/server/video_edit",
       plugin: "video-agent-kit",
-      version: "0.4.3",
+      version: "0.5.1",
       marketplace: "zcode-plugins-official",
       requiresPaidPlan: true,
       displayName: { en: "Video Agent Kit Speech", "zh-CN": "视频剪辑工具包语音能力" },

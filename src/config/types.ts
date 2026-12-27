@@ -227,7 +227,7 @@ export interface HighspeedConfig {
  * `/api/v3/contents/generations/tasks`、`/api/v3/auc/bigmodel/recognize/flash`、
  * `/api/v3/tts/create`）——对外是火山官方 URL/响应形状，对内翻译成
  * ToolHub（image_generate / video_generate）与官方 Server MCP
- * （`/api/v1/mcp/server/video_edit` 的 speech_transcribe/speech_synthesize）
+ * （ToolHub `seed_asr` / `stepfun_tts`；旧 video_edit 语音面已迁移）
  * 调用。与 /mcp 面共用同一套 official 身份头与 coding-plan 门禁。
  *
  * @see src/media/（翻译层），_reverse/NOTEPAD.md "Official plugin MCP"（头契约）
@@ -235,7 +235,7 @@ export interface HighspeedConfig {
 export interface MediaConfig {
   /** Expose the four `/api/v3/...` media faces. Default `true`. */
   enabled: boolean;
-  /** Base origin of the ToolHub + video_edit upstreams. Default `"https://zcode.z.ai"`. */
+  /** Base origin of the ToolHub upstreams. Default `"https://zcode.z.ai"`. */
   upstreamOrigin: string;
 }
 
@@ -259,8 +259,15 @@ export interface ProxyConfig {
   };
   /** Default model id used when client request omits `model`. */
   defaultModel: string;
-  /** Whitelist of allowed model ids. */
+  /** Advertised model ids (drives /v1/models + webui picker). */
   models: string[];
+  /**
+   * True when YAML pinned a custom `models:` list; false for built-in default
+   * lists (rev53 list or legacy 5.3/5.3-flash template pair), letting the
+   * remote zcode-builtin provider config hot-update the advertised list.
+   * Optional: hand-built config objects without it are treated as explicit.
+   */
+  modelsExplicit?: boolean;
   /**
    * Identity headers injected upstream. Always present after `loadConfig`;
    * defaults mirror the production ZCode desktop client.
@@ -278,7 +285,7 @@ export interface ProxyConfig {
   highspeed: HighspeedConfig;
   /** GLM MCP hosted-tool configuration. */
   mcp: McpConfig;
-  /** Seed-family media faces (Volcano-shaped REST → ToolHub/video_edit upstreams). */
+  /** Seed-family speech REST faces (Volcano-shaped REST → ToolHub seed_asr/stepfun_tts). */
   media: MediaConfig;
   /** Async (off-peak / idle-plan) bridge configuration. */
   async: AsyncConfig;

@@ -3,7 +3,8 @@
  * families moved to /mcp MCP tools on 2026-11-22, covered by
  * src/mcp/local-tools.test.ts + aggregate.test.ts): full fetch-handler
  * dispatch — proxyApiKey gate, plan / credential gates with the Ark error
- * shape, body caps, 501 surfaces, and one happy path per face.
+ * shape, body caps, 501 surfaces, and ToolHub-backed happy paths
+ * (`seed_asr` async task wrapped by the sync flash face; `stepfun_tts`).
  */
 import { describe, it, expect } from "bun:test";
 import { createFetchHandler } from "./server.js";
@@ -47,10 +48,26 @@ function authed(credFields: Partial<Credential> = {}): AuthManager {
 const json = (payload: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json", ...headers } });
 
-/** Upstream stub that answers ToolHub invokes and video_edit tools/call by URL. */
+function buildWav(durationSeconds: number, sampleRate = 24000): Uint8Array {
+  const frames = Math.max(1, Math.round(durationSeconds * sampleRate));
+  const dataLength = frames * 2;
+  const out = new Uint8Array(44 + dataLength);
+  const view = new DataView(out.buffer);
+  const writeAscii = (o: number, t: string) => { for (let i = 0; i < t.length; i++) out[o + i] = t.charCodeAt(i); };
+  writeAscii(0, "RIFF"); view.setUint32(4, 36 + dataLength, true); writeAscii(8, "WAVE");
+  writeAscii(12, "fmt "); view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  writeAscii(36, "data"); view.setUint32(40, dataLength, true);
+  return out;
+}
+const wav = buildWav(0.25);
+const wavB64 = Buffer.from(wav).toString("base64");
+
+/** Upstream stub that answers ToolHub endpoints by URL. */
 function mediaUpstreamStub(handlers: {
-  toolhub?: (url: string, body: Record<string, unknown>) => Response;
-  videoEdit?: (body: Record<string, unknown>) => Response;
+  toolhub?: (url: string, body: Record<string, unknown>, headers: Record<string, string>) => Response;
 }) {
   const calls: Array<{ url: string; body: Record<string, unknown>; headers: Record<string, string> }> = [];
   const impl = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -60,17 +77,32 @@ function mediaUpstreamStub(handlers: {
     const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
     const headers = Object.fromEntries(new Headers(init?.headers).entries());
     calls.push({ url, body, headers });
-    if (url.includes("/api/v1/mcp/server/video_edit")) {
-      const resp = handlers.videoEdit?.(body) ?? json({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "stub missing videoEdit handler" } });
-      return resp;
-    }
-    return handlers.toolhub?.(url, body) ?? json({ code: 1, msg: "stub missing toolhub handler" });
+    return handlers.toolhub?.(url, body, headers) ?? json({ code: 1, msg: "stub missing toolhub handler" });
   }) as unknown as typeof fetch;
   return { fetch: impl, calls };
 }
 
+/** Happy stub for the ASR upload→invoke→query chain. */
+function asrToolhub(asrOutput: Record<string, unknown>) {
+  return mediaUpstreamStub({
+    toolhub: (url) => {
+      if (url.endsWith("/api/v1/toolhub/files")) return json({ code: 0, data: { url: "https://files.test/a.mp3" } });
+      if (url.endsWith("/tool/seed_asr/invoke")) return json({ code: 0, data: { state: "SUCCEEDED", output: { task_id: "task-1" } } });
+      if (url.endsWith("/tool/seed_asr/tasks/query")) return json({ code: 0, data: { status: "succeeded", output: asrOutput } });
+      throw new Error("unexpected " + url);
+    },
+  });
+}
+
 function handler(config: ProxyConfig, auth: AuthManager, fetchImpl?: typeof fetch) {
-  return createFetchHandler({ config, auth, ...(fetchImpl ? { fetchImpl } : {}) });
+  return createFetchHandler({
+    config,
+    auth,
+    ...(fetchImpl ? { fetchImpl } : {}),
+    mediaRetryDelayMs: 1,
+    mediaAsrPollIntervalMs: 1,
+    mediaAsrWaitMs: 2000,
+  });
 }
 
 describe("media routes — gating", () => {
@@ -122,22 +154,13 @@ describe("media routes — unsupported surfaces", () => {
       expect(body.error.message).toContain("recognize/flash");
     }
   });
-
 });
 
-describe("media routes — happy paths", () => {
-  it("POST /api/v3/auc/bigmodel/recognize/flash → video_edit → X-Api-Status-Code + ms utterances", async () => {
-    const stub = mediaUpstreamStub({
-      videoEdit: (body) => {
-        // 8 required fields, zero-values included.
-        expect(Object.keys((body.params as { arguments: Record<string, unknown> }).arguments).length).toBe(8);
-        const sseBody = `data: ${JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          result: { structuredContent: { transcript: { text: "你好", audio_duration_seconds: 1.2, segments: [{ speaker: "1", text: "你好", start: 0.1, end: 1.2, words: [] }] } } },
-        })}\n\n`;
-        return new Response(sseBody, { status: 200, headers: { "content-type": "text/event-stream", "x-request-id": "req-77" } });
-      },
+describe("media routes — happy paths (ToolHub speech)", () => {
+  it("POST /api/v3/auc/bigmodel/recognize/flash → files upload → seed_asr invoke → tasks/query → X-Api-Status-Code + ms utterances", async () => {
+    const stub = asrToolhub({
+      text: "你好",
+      utterances: [{ text: "你好", start_time: 100, end_time: 1200, words: [{ text: "你好", start_time: 100, end_time: 1200 }], additions: { speaker: "1" } }],
     });
     const resp = await handler(makeConfig(), authed(), stub.fetch)(
       new Request("http://localhost/api/v3/auc/bigmodel/recognize/flash", {
@@ -149,22 +172,25 @@ describe("media routes — happy paths", () => {
     expect(resp.status).toBe(200);
     expect(resp.headers.get("x-api-status-code")).toBe("20000000");
     expect(resp.headers.get("x-api-request-id")).toBe("caller-req-1");
-    const body = (await resp.json()) as { result: { text: string; utterances: Array<{ text: string; start_time: number; end_time: number; additions?: { speaker: string } }> }; audio_info?: { duration: number } };
+    const body = (await resp.json()) as { result: { text: string; utterances: Array<{ text: string; start_time: number; end_time: number; additions?: { speaker: string } }> } };
     expect(body.result.text).toBe("你好");
     expect(body.result.utterances[0]).toMatchObject({ text: "你好", start_time: 100, end_time: 1200, additions: { speaker: "1" } });
-    expect(body.audio_info).toEqual({ duration: 1200 });
-    // identity headers reached the speech gateway (not the caller's x-api-key)
-    expect(stub.calls[0].headers["authorization"]).toBe("Bearer jwt-1");
-    expect(stub.calls[0].headers["x-bigmodel-authorization"]).toBe("Bearer sk-x.sec");
+    expect(stub.calls.map((c) => c.url)).toEqual([
+      "https://zcode.test/api/v1/toolhub/files",
+      "https://zcode.test/api/v1/toolhub/tool/seed_asr/invoke",
+      "https://zcode.test/api/v1/toolhub/tool/seed_asr/tasks/query",
+    ]);
+    for (const c of stub.calls) {
+      expect(c.headers["authorization"]).toBe("Bearer jwt-1");
+      expect(c.headers["x-bigmodel-authorization"]).toBe("Bearer sk-x.sec");
+      expect(c.headers["x-usage-scenario"]).toBe("video-kit");
+    }
+    expect(stub.calls[1]!.body).toEqual({ audio: "https://files.test/a.mp3", format: "mp3" });
+    expect(stub.calls[1]!.headers["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it("silent audio answers X-Api-Status-Code 20000003 with an empty body", async () => {
-    const stub = mediaUpstreamStub({
-      videoEdit: () => {
-        const sseBody = `data: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { structuredContent: { silent_audio: true } } })}\n\n`;
-        return new Response(sseBody, { status: 200, headers: { "content-type": "text/event-stream" } });
-      },
-    });
+  it("ASR silent audio answers X-Api-Status-Code 20000003 with an empty body", async () => {
+    const stub = asrToolhub({});
     const resp = await handler(makeConfig(), authed(), stub.fetch)(
       new Request("http://localhost/api/v3/auc/bigmodel/recognize/flash", { method: "POST", body: JSON.stringify({ audio: { data: "QUJD", format: "wav" } }) }),
     );
@@ -173,49 +199,71 @@ describe("media routes — happy paths", () => {
     expect(await resp.json()).toEqual({});
   });
 
-  it("POST /api/v3/tts/create → video_edit speech_synthesize → {code:0,data}", async () => {
+  it("ASR rejects unsupported formats (ogg/raw) locally with 400 before any upstream call", async () => {
+    const stub = mediaUpstreamStub({});
+    const resp = await handler(makeConfig(), authed(), stub.fetch)(
+      new Request("http://localhost/api/v3/auc/bigmodel/recognize/flash", { method: "POST", body: JSON.stringify({ audio: { data: "QUJD", format: "ogg" } }) }),
+    );
+    expect(resp.status).toBe(400);
+    const body = (await resp.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("invalid_parameter");
+    expect(body.error.message).toMatch(/only mp3 \/ wav/);
+    expect(stub.calls.length).toBe(0);
+  });
+
+  it("POST /api/v3/tts/create → stepfun_tts invoke → {code:0,data:WAV,duration}", async () => {
     const stub = mediaUpstreamStub({
-      videoEdit: (body) => {
-        const args = (body.params as { arguments: Record<string, unknown> }).arguments;
-        expect(Object.keys(args).length).toBe(11);
-        expect(args.voice).toBe("zh_female_1");
-        // 客户端带来的非空 model 必须在反代侧改写成 ""——video_edit 只吃空 model
-        // （实弹 2026-11-14：任何非空 model → internal_error）。
-        expect(args.model).toBe("");
-        return json({ jsonrpc: "2.0", id: 1, result: { structuredContent: { audio_base64: "AAA=", duration: 1.5 } } });
+      toolhub: (url, body) => {
+        if (!url.endsWith("/tool/stepfun_tts/invoke")) return json({ code: 1, msg: "unexpected" });
+        expect(body).toEqual({ text: "你好", voice: "Ethan" });
+        return json({ code: 0, data: { state: "SUCCEEDED", output: { audio_base64: wavB64 } } });
       },
     });
     const resp = await handler(makeConfig(), authed(), stub.fetch)(
       new Request("http://localhost/api/v3/tts/create", {
         method: "POST",
-        body: JSON.stringify({ model: "seed-tts-2", text_prompt: "你好", audio_config: { format: "mp3" }, references: [{ speaker: "zh_female_1" }] }),
+        body: JSON.stringify({ model: "seed-tts-2", text_prompt: "你好", audio_config: { format: "mp3" }, references: [{ speaker: "Ethan" }] }),
       }),
     );
     expect(resp.status).toBe(200);
     expect(resp.headers.get("x-api-request-id")).toMatch(/[0-9a-f-]{36}/);
     const body = (await resp.json()) as { code: number; data: string; duration: number };
-    expect(body).toEqual({ code: 0, data: "AAA=", duration: 1.5 });
+    expect(body.code).toBe(0);
+    expect(body.data).toBe(wavB64);
+    expect(body.duration).toBeCloseTo(0.25, 2);
+    expect(stub.calls.length).toBe(1);
+    expect(stub.calls[0]!.headers["x-usage-scenario"]).toBe("video-kit");
+    expect(stub.calls[0]!.headers["authorization"]).toBe("Bearer jwt-1");
+    expect(stub.calls[0]!.headers["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it("TTS: omitted model flows upstream as empty string (kit mirror); >1 voice references answer 400 locally", async () => {
+  it("TTS: voice omitted → default zixinnansheng; legacy bigtts voice → 400 voice_not_available; >1 references → 400", async () => {
+    const bodies: Record<string, unknown>[] = [];
     const stub = mediaUpstreamStub({
-      videoEdit: (body) => {
-        const args = (body.params as { arguments: Record<string, unknown> }).arguments;
-        expect(args.model).toBe("");
-        return json({ jsonrpc: "2.0", id: 1, result: { structuredContent: { audio_base64: "AAA=" } } });
+      toolhub: (_url, body) => {
+        bodies.push(body);
+        return json({ code: 0, data: { state: "SUCCEEDED", output: { audio_base64: wavB64 } } });
       },
     });
     const h = handler(makeConfig(), authed(), stub.fetch);
-    const noModel = await h(new Request("http://localhost/api/v3/tts/create", { method: "POST", body: JSON.stringify({ text_prompt: "hi" }) }));
-    expect(noModel.status).toBe(200);
+    const noVoice = await h(new Request("http://localhost/api/v3/tts/create", { method: "POST", body: JSON.stringify({ text_prompt: "hi" }) }));
+    expect(noVoice.status).toBe(200);
+    expect(bodies[0]).toEqual({ text: "hi", voice: "zixinnansheng" });
+
+    const legacy = await h(new Request("http://localhost/api/v3/tts/create", {
+      method: "POST",
+      body: JSON.stringify({ model: "m", text_prompt: "hi", references: [{ speaker: "zh_male_liufei_uranus_bigtts" }] }),
+    }));
+    expect(legacy.status).toBe(400);
+    expect(((await legacy.json()) as { error: { message: string } }).error.message).toContain("voice_not_available");
+
     const twoRefs = await h(new Request("http://localhost/api/v3/tts/create", {
       method: "POST",
-      body: JSON.stringify({ model: "m", text_prompt: "hi", references: [{ speaker: "a" }, { speaker: "b" }] }),
+      body: JSON.stringify({ model: "m", text_prompt: "hi", references: [{ speaker: "Ethan" }, { speaker: "Alfie" }] }),
     }));
     expect(twoRefs.status).toBe(400);
     expect(((await twoRefs.json()) as { error: { message: string } }).error.message).toContain("one voice reference");
   });
-
 });
 
 describe("media routes — body caps and upstream error surfacing", () => {
@@ -236,15 +284,30 @@ describe("media routes — body caps and upstream error surfacing", () => {
     expect(stub.calls.length).toBe(0);
   });
 
-  it("maps a speech-gateway 429 to 429 rate_limit_exceeded", async () => {
-    const stub = mediaUpstreamStub({ videoEdit: () => new Response("slow down", { status: 429 }) });
+  it("413s ASR decoded audio over the 10 MiB ToolHub upload limit", async () => {
+    const stub = mediaUpstreamStub({});
+    const big = Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64");
+    const resp = await handler(makeConfig(), authed(), stub.fetch)(
+      new Request("http://localhost/api/v3/auc/bigmodel/recognize/flash", { method: "POST", body: JSON.stringify({ audio: { data: big, format: "wav" } }) }),
+    );
+    expect(resp.status).toBe(413);
+    const body = (await resp.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("request_too_large");
+    expect(body.error.message).toContain("10 MiB");
+    expect(stub.calls.length).toBe(0);
+  });
+
+  it("maps repeated stepfun_tts 429s to 429 rate_limit_exceeded (3 same-key attempts)", async () => {
+    const stub = mediaUpstreamStub({ toolhub: () => new Response("slow down", { status: 429 }) });
     const resp = await handler(makeConfig(), authed(), stub.fetch)(
       new Request("http://localhost/api/v3/tts/create", { method: "POST", body: JSON.stringify({ model: "seed-tts-2", text_prompt: "hi" }) }),
     );
     expect(resp.status).toBe(429);
     const body = (await resp.json()) as { error: { code: string } };
     expect(body.error.code).toBe("rate_limit_exceeded");
-    expect(stub.calls.length).toBe(1);
+    expect(stub.calls.length).toBe(3);
+    // same Idempotency-Key across retries
+    expect(stub.calls[0]!.headers["idempotency-key"]).toBe(stub.calls[2]!.headers["idempotency-key"]);
   });
 
   it("invalid JSON bodies answer 400 invalid_parameter (Ark shape)", async () => {
@@ -256,4 +319,3 @@ describe("media routes — body caps and upstream error surfacing", () => {
     expect(body.error.code).toBe("invalid_parameter");
   });
 });
-

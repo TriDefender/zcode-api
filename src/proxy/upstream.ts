@@ -46,7 +46,7 @@ const ANTHROPIC_VERSION = "2023-06-01";
  * Only the LLM request path carries it — control-plane fetches (endpoint
  * routing, signing gate, claim/billing) keep the bare `ZCode/…` UA.
  */
-const ANTHROPIC_SDK_UA = "ai-sdk/anthropic/3.0.81";
+export const ANTHROPIC_SDK_UA = "ai-sdk/anthropic/3.0.81";
 
 const STARTPLAN_ANTHROPIC_BASE = "https://zcode.z.ai/api/v1/zcode-plan";
 

@@ -8,6 +8,7 @@ import { hkdfSync } from "node:crypto";
 import { proxyRequest } from "./handler.js";
 import type { ProxyConfig, ProxyIdentity } from "../config/types.js";
 import { AuthManager } from "../auth/manager.js";
+import { __resetProjectTokenCacheForTests } from "../auth/project-token.js";
 
 /** AuthManager with a preset oauth credential (replaces the removed apikey mode). */
 function oauthAuth(key = "testkey.testsecret"): AuthManager {
@@ -209,4 +210,52 @@ describe("proxyRequest endpoint-routing + client-signing wiring", () => {
       expect(capturedHeaders!.get("x-client-sig")).toBeDefined();
     });
   }
+});
+
+describe("4.2.1 project-access-token request auth (issue #88)", () => {
+  it("sends the minted project_access JWT as x-api-key + Authorization for a zai login token", async () => {
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const b64 = (obj: unknown) => Buffer.from(JSON.stringify(obj)).toString("base64url");
+    const projectJwt = `${b64({ alg: "HS256", typ: "JWT", sign_type: "SIGN" })}.${b64({ token_use: "project_access", api_key: "keyid", exp })}.sig`;
+    const mintCalls: string[] = [];
+    const mintFetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input instanceof Request ? input.url : input);
+      const auth = new Headers(init?.headers).get("authorization") ?? "";
+      mintCalls.push(`${url} ${auth}`);
+      if (url.endsWith("/api/biz/customer/getCustomerInfo")) {
+        return new Response(JSON.stringify({
+          code: 200,
+          data: { organizations: [{ organizationId: "o1", organizationName: "默认机构", projects: [{ projectId: "p1", projectName: "默认项目" }] }] },
+        }), { status: 200 });
+      }
+      if (url.includes("/api_keys/keyid/access_tokens")) {
+        return new Response(JSON.stringify({
+          code: 200,
+          data: { enable: true, accessToken: projectJwt, tokenType: "Bearer", expiresIn: 18000 },
+        }), { status: 200 });
+      }
+      throw new Error(`unexpected mint fetch: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const auth = new AuthManager({ fetchImpl: mintFetch });
+    auth.setOAuthCredential({ apiKey: "keyid", provider: "zai", oauthAccessToken: "bizTok", jwt: "zcode-jwt" });
+    let capturedHeaders: Headers | undefined;
+    const resp = await proxyRequest(anthropicClientReq(), "anthropic", {
+      config: TEST_CONFIG,
+      auth,
+      fetchImpl: Object.assign(async (input: RequestInfo | URL) => {
+        capturedHeaders = input instanceof Request ? input.headers : new Headers();
+        return anthropicOk();
+      }, { preconnect: () => {} }) as typeof fetch,
+      endpointRouting: null,
+      clientSigning: null,
+    });
+    expect(resp.status).toBe(200);
+    expect(capturedHeaders!.get("x-api-key")).toBe(projectJwt);
+    expect(capturedHeaders!.get("authorization")).toBe(`Bearer ${projectJwt}`);
+    expect(mintCalls[0]).toBe("https://api.z.ai/api/biz/customer/getCustomerInfo Bearer bizTok");
+    expect(mintCalls[1]).toContain("/api_keys/keyid/access_tokens Bearer bizTok");
+    // Module-level cache is shared across files in a single bun test process.
+    __resetProjectTokenCacheForTests();
+  });
 });

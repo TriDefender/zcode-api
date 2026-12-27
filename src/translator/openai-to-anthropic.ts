@@ -20,7 +20,9 @@ import type {
 import { MODELS } from "../provider/models.js";
 import {
   isGlm53Model,
+  isGlm52Model,
   normalizeGlm53Effort,
+  normalizeGlm52Effort,
   buildGlm53Reasoning,
   clampGlm53BudgetToModel,
   GLM53_MIN_THINKING_BUDGET,
@@ -53,6 +55,13 @@ export function translateRequestOpenAIToAnthropic(req: OpenAIChatRequest): Anthr
   if (req.stop) result.stop_sequences = Array.isArray(req.stop) ? req.stop : [req.stop];
   if (isGlm53Model(req.model)) {
     const { thinking, output_config } = translateGlm53Reasoning(req);
+    result.thinking = thinking;
+    if (output_config) result.output_config = output_config;
+  } else if (isGlm52Model(req.model) && req.reasoning_effort !== undefined) {
+    // GLM-5.2 rev53 effort channel (disabled|high|max) — only when the caller
+    // actually expressed reasoning_effort; thinking-only requests keep the
+    // generic reasoning-model path (budget/adaptive semantics unchanged).
+    const { thinking, output_config } = translateGlm52Reasoning(req);
     result.thinking = thinking;
     if (output_config) result.output_config = output_config;
   } else {
@@ -212,6 +221,40 @@ function translateGlm53Reasoning(
   return {
     thinking: { type: "enabled", budget_tokens: fitted },
     output_config: base.output_config,
+  };
+}
+
+/**
+ * GLM-5.2 rev53 optionSpecs map: `disabled` → thinking disabled; `high`/`max`
+ * → thinking enabled + output_config.effort (no `low` level). Only engaged
+ * when the OpenAI client actually expresses an effort/thinking preference —
+ * the default (no fields) keeps the generic reasoning-model path so existing
+ * glm-5.2 callers keep their prior wire shape.
+ */
+function translateGlm52Reasoning(
+  req: OpenAIChatRequest,
+): { thinking: AnthropicThinkingConfig; output_config?: AnthropicOutputConfig } {
+  const explicit = req.thinking;
+  if (explicit && typeof explicit === "object" && explicit.type === "disabled") {
+    return { thinking: { type: "disabled" } };
+  }
+  const effort = normalizeGlm52Effort(req.reasoning_effort);
+  if (effort === "disabled") {
+    return { thinking: { type: "disabled" } };
+  }
+  let budget: number = buildGlm53Reasoning(effort).thinking.budget_tokens;
+  if (explicit && typeof explicit === "object" && (explicit.type === "enabled" || explicit.type === "adaptive")) {
+    const explicitBudget = explicit.budget_tokens ?? explicit.budgetTokens;
+    if (typeof explicitBudget === "number" && Number.isFinite(explicitBudget)) {
+      const floored = Math.floor(explicitBudget);
+      if (floored > 0) budget = floored;
+    }
+  }
+  const modelMax = MODELS.find((m) => m.id === req.model)?.maxOutputTokens;
+  const fitted = clampGlm53BudgetToModel(budget, modelMax);
+  return {
+    thinking: { type: "enabled", budget_tokens: fitted },
+    output_config: { effort },
   };
 }
 

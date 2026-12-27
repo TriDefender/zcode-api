@@ -155,7 +155,7 @@ describe("EndpointRoutingService", () => {
     expect(a.routed && b.routed && c.routed).toBeTrue();
   });
 
-  it("attaches the QSt header set (identity minus X-ZCode-Agent) + x-api-key + Accept on the config fetch", async () => {
+  it("attaches the 4.2.1 P2a header set (identity minus X-ZCode-Agent) + x-api-key-id + Accept, no x-api-key / x-request-id", async () => {
     let seen: Headers | undefined;
     const svc = new EndpointRoutingService({
       identity,
@@ -164,8 +164,10 @@ describe("EndpointRoutingService", () => {
         return new Response('{"code":0,"data":{}}', { status: 200 });
       }) as unknown as typeof fetch,
     });
-    await svc.resolve(ZAI_ANTHROPIC, "keyid.keysecret");
-    expect(seen!.get("x-api-key")).toBe("keyid.keysecret");
+    await svc.resolve(ZAI_ANTHROPIC, "keyid");
+    expect(seen!.get("x-api-key-id")).toBe("keyid");
+    expect(seen!.get("x-api-key")).toBeNull();
+    expect(seen!.get("x-request-id")).toBeNull();
     expect(seen!.get("user-agent")).toBe("ZCode/3.8.1");
     expect(seen!.get("x-zcode-app-version")).toBe("3.8.1");
     expect(seen!.get("x-zcode-agent")).toBeNull();

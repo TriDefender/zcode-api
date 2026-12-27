@@ -7,7 +7,8 @@ import type { AuthManager } from "../auth/manager.js";
 import type { ProxyConfig } from "../config/types.js";
 import type { ClaimablePlan, ClaimOutcome } from "./types.js";
 import type { Credential } from "../auth/types.js";
-import { credentialString } from "../auth/types.js";
+import { credentialApiKeyId } from "../auth/types.js";
+import { resolveEffectiveCredential } from "../auth/project-token.js";
 import { createClaimClient, ClaimPreviewError } from "./client.js";
 import { ClaimScheduler } from "./scheduler.js";
 import { getCaptchaToken } from "../proxy/captcha.js";
@@ -36,7 +37,13 @@ function claimCaptchaRequired(config: ProxyConfig, resolveCredential: () => Prom
   const routing = getDefaultEndpointRouting(config);
   if (!routing) return Promise.resolve(true);
   return resolveCredential()
-    .then((cred) => routing.getRequestVerificationConfig(cred ? credentialString(cred) : undefined))
+    .then(async (cred) => {
+      if (!cred) return routing.getRequestVerificationConfig(undefined);
+      // 4.2.1 parity: configs fetch carries the effective credential (the
+      // project_access JWT for login-token credentials), not the raw apiKeyId.
+      const effective = await resolveEffectiveCredential(cred);
+      return routing.getRequestVerificationConfig(credentialApiKeyId(effective));
+    })
     .then((cfg) => requiresClaimCaptcha(cfg))
     .catch(() => true);
 }
@@ -77,7 +84,11 @@ export function startAutoClaim(config: ProxyConfig, auth: AuthManager): ClaimSch
         marketingDeviceMid: claimDeviceMid(config),
       }),
     getCaptcha: async () => {
-      const token = await getCaptchaToken(config.identity.appVersion);
+      const cred = await auth.getCredential().catch(() => null);
+      const token = await getCaptchaToken(config.identity.appVersion, {
+        ...(cred?.jwt ? { jwt: cred.jwt } : {}),
+        identity: config.identity,
+      });
       if (!token) throw new Error("captcha config flipped to disabled between gate and mint");
       return { verifyParam: token.verifyParam, region: token.region || undefined };
     },
@@ -162,7 +173,10 @@ export async function runClaimCli(config: ProxyConfig, mode: "list" | "now"): Pr
   const captchaRequired = await claimCaptchaRequired(config, async () => cred);
   let captcha: { verifyParam: string; region?: string } | undefined;
   if (captchaRequired) {
-    const token = await getCaptchaToken(config.identity.appVersion);
+    const token = await getCaptchaToken(config.identity.appVersion, {
+      ...(cred.jwt ? { jwt: cred.jwt } : {}),
+      identity: config.identity,
+    });
     if (!token) throw new Error("captcha config flipped to disabled between gate and mint");
     captcha = { verifyParam: token.verifyParam, region: token.region || undefined };
   }

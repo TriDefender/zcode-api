@@ -177,6 +177,8 @@ interface CliInitData {
   authorize_url: string;
   /** Unix seconds. */
   expires_at: number;
+  /** 4.2.1 host: server clock (unix seconds) — preferred over local clock for the deadline. */
+  server_time?: number;
   poll_interval_sec: number;
 }
 
@@ -187,6 +189,8 @@ interface CliPollData {
   user?: { user_id?: unknown };
   /** Family bucket: BOTH zai and zai_cn flows surface their access_token here (host poll normalizer `_c(provider)` branch). */
   zai?: { access_token?: unknown };
+  /** 4.2.1 CLI parser fallback bucket (per-providerId); accepted when `zai` is absent. */
+  zai_cn?: { access_token?: unknown };
   /**
    * Dual role: the login bucket for bigmodel flows, and — for zai-family
    * flows — the LINKED BigModel credential `{customer_id, access_token}`
@@ -265,7 +269,8 @@ class PollOAuthClient extends OAuthFlowClient {
         typeof data.flow_id !== "string" ||
         typeof data.authorize_url !== "string" ||
         typeof data.expires_at !== "number" ||
-        typeof data.poll_interval_sec !== "number"
+        typeof data.poll_interval_sec !== "number" ||
+        (data.server_time !== undefined && (typeof data.server_time !== "number" || !Number.isFinite(data.server_time)))
       ) {
         throw new Error(`${this.provider} login init: invalid response data`);
       }
@@ -292,7 +297,13 @@ class PollOAuthClient extends OAuthFlowClient {
   async complete(_started: OAuthFlowStart, timeoutMs: number = LOGIN_TIMEOUT_MS): Promise<OAuthFlowTokens> {
     const flow = this.flow;
     if (!flow) throw new Error(`${this.provider} login not started`);
-    const deadlineMs = Math.min(Date.now() + timeoutMs, flow.expires_at * 1000);
+    const now = Date.now();
+    // 4.2.1 host/CLI init validation prefers the server clock when present:
+    // remaining = expires_at - server_time, capped by the overall login timeout.
+    const expiresDeadlineMs = typeof flow.server_time === "number"
+      ? now + Math.max(0, (flow.expires_at - flow.server_time) * 1000)
+      : flow.expires_at * 1000;
+    const deadlineMs = Math.min(now + timeoutMs, expiresDeadlineMs);
     const intervalMs = Math.max(1_000, flow.poll_interval_sec * 1000);
 
     for (;;) {
@@ -315,7 +326,7 @@ class PollOAuthClient extends OAuthFlowClient {
         // NOT match the host; verified live 2026-11-14: a zai_cn ready poll
         // carries no `data.zai_cn` key).
         const familyPayload = (
-          this.provider === "bigmodel" ? data.bigmodel : data.zai
+          this.provider === "bigmodel" ? data.bigmodel : (data.zai ?? data.zai_cn)
         ) as { access_token?: unknown } | undefined;
         const accessToken =
           typeof familyPayload?.access_token === "string" ? familyPayload.access_token.trim() : "";

@@ -28,6 +28,7 @@ import {
   type ControlState,
 } from "./android/control.js";
 import { collectQuotaSnapshot } from "./server/routes-quota.js";
+import { resolveEffectiveModelIds, warmProviderConfigForCredential } from "./highspeed/provider-config.js";
 import { loadCredential, saveCredential, clearCredential, getStorePath } from "./auth/store.js";
 import { createPollLoginClient, type OAuthResult } from "./auth/oauth.js";
 import { KeyResolver } from "./auth/resolver.js";
@@ -423,6 +424,7 @@ async function serve(configPath: string | undefined, debug: boolean): Promise<vo
     process.exit(1);
   }
   auth.setOAuthCredential(cred);
+  if (config.modelsExplicit === false) void warmProviderConfigForCredential(config, cred.jwt);
 
   // Shared store-fingerprint holder: the panel's syncAuthWithDisk and the
   // /login completion path must agree on what's already applied, or every
@@ -481,7 +483,7 @@ async function serve(configPath: string | undefined, debug: boolean): Promise<vo
     import("./proxy/captcha.js")
       .then(async (m) => {
         captchaModule = m;
-        await m.startCaptchaPool(config.identity.appVersion);
+        await m.startCaptchaPool(config.identity.appVersion, { ...(cred.jwt ? { jwt: cred.jwt } : {}), identity: config.identity });
       })
       .catch((err) => console.error(`[captcha] pool warmup failed: ${(err as Error).message}`));
   }
@@ -495,7 +497,7 @@ async function serve(configPath: string | undefined, debug: boolean): Promise<vo
   }
   console.log(`  provider: ${config.provider}`);
   console.log(`  plan: ${config.plan}`);
-  console.log(`  models: ${config.models.length} available`);
+  console.log(`  models: ${resolveEffectiveModelIds(config).length} available`);
   if (config.responses.enabled) console.log(`  /v1/responses: ON`);
   if (config.async.enabled) {
     console.log(config.plan === "coding-plan" ? `  /async/v1/*: ON` : `  /async/v1/*: OFF (requires plan "coding-plan")`);
@@ -644,6 +646,7 @@ async function runAndroid(): Promise<void> {
     const cred = await loadCredential().catch(() => null);
     if (!cred) return { ok: false, error: "not_logged_in" };
     auth.setOAuthCredential(cred);
+    if (config.modelsExplicit === false) void warmProviderConfigForCredential(config, cred.jwt);
     try {
       const s = await startServer(buildServerOptions(config, auth, false));
       serverRef.current = s;
@@ -656,7 +659,7 @@ async function runAndroid(): Promise<void> {
         import("./proxy/captcha.js")
           .then(async (m) => {
             captchaModule = m;
-            await m.startCaptchaPool(config.identity.appVersion);
+            await m.startCaptchaPool(config.identity.appVersion, { ...(cred.jwt ? { jwt: cred.jwt } : {}), identity: config.identity });
           })
           .catch((err) => console.error(`[captcha] pool warmup failed: ${(err as Error).message}`));
       }
@@ -758,7 +761,8 @@ function printDebugBanner(config: ProxyConfig, path: string, cred: Credential | 
   console.log(`  anthropic base: ${active.anthropicBase}`);
   console.log(`  openai base:    ${active.openaiBase}`);
   console.log(`  credential: ${credShape}`);
-  console.log(`  models (${config.models.length}): ${config.models.join(", ")}`);
+  const effectiveModels = resolveEffectiveModelIds(config);
+  console.log(`  models (${effectiveModels.length}): ${effectiveModels.join(", ")}`);
   console.log(`  log level: ${config.logging.level}`);
   console.log("===============================");
 }

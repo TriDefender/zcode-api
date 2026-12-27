@@ -281,7 +281,10 @@ export function createClaimClient(opts: ClaimClientOptions): ClaimClient {
 
   function unwrapError(json: Record<string, unknown> | undefined, status: number, text: string): { code: number | string; message: string } {
     const code = json?.code !== undefined ? (json.code as number | string) : status >= 400 ? status : -1;
-    const rawMsg = json?.msg ?? json?.message;
+    const dataMessage = json?.data && typeof json.data === "object"
+      ? (json.data as Record<string, unknown>).message
+      : undefined;
+    const rawMsg = json?.msg ?? json?.message ?? dataMessage;
     const message = typeof rawMsg === "string" && rawMsg.trim() ? rawMsg.trim() : text.length > 0 && text.length < 200 ? text : `HTTP ${status}`;
     return { code, message };
   }

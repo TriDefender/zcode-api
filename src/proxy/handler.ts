@@ -30,7 +30,7 @@ import {
   type HighspeedManager,
 } from "../highspeed/manager.js";
 import { resolvedHighspeedLlmUrl } from "../highspeed/provider-config.js";
-import { credentialString } from "../auth/types.js";
+import { credentialApiKeyId, credentialString } from "../auth/types.js";
 import { sendOrderedUpstreamRequest, orderedAdvertisedCodings } from "./ordered-transport.js";
 import { transformRequestBody } from "./body-transformer.js";
 import { isCaptchaChallenged, retryOnCaptchaChallenge, resolveCaptchaAcquireBudgetMs, acquireCaptchaWithRetry, type CaptchaModuleLike } from "./captcha-retry.js";
@@ -203,7 +203,7 @@ export async function proxyRequest(
   // `HighspeedManager.llmUrl`（`highspeedLlmUrl()` 纯函数），2026-11-09 对照
   // zcode-builtin.json 补齐）。挂卡请求不签名（官方静态规则：
   // highspeed mode 永不签名）。
-  const highspeedManager = opts.highspeed !== undefined ? opts.highspeed : getDefaultHighspeedManager(config);
+  const highspeedManager = opts.highspeed !== undefined ? opts.highspeed : getDefaultHighspeedManager(config, cred.jwt);
   let highspeedCard: HighspeedCard | undefined;
   let highspeedAuth: HighspeedAuth | undefined = undefined;
   let highspeedOrigBody: string | undefined;
@@ -249,7 +249,7 @@ export async function proxyRequest(
     try {
       captchaHeaders = await acquireCaptchaWithRetry(async () => {
         const captcha = opts.captcha ?? (await loadCaptcha());
-        const token = await captcha.getCaptchaToken(config.identity.appVersion);
+        const token = await captcha.getCaptchaToken(config.identity.appVersion, { ...(cred.jwt ? { jwt: cred.jwt } : {}), identity: config.identity });
         return token ? { [captcha.RETRY_HEADERS.PARAM]: token.verifyParam, [captcha.RETRY_HEADERS.REGION]: token.region } : undefined;
       }, {
         budgetMs: resolveCaptchaAcquireBudgetMs(process.env.CAPTCHA_ACQUIRE_BUDGET_MS),
@@ -306,7 +306,7 @@ export async function proxyRequest(
     let sendUrl = req.url;
     let routingHeaderPairs: UpstreamHeaderPair[] | undefined;
     if (routing) {
-      const routed = await routing.resolve(req.url, credentialString(cred), cred.jwt);
+      const routed = await routing.resolve(req.url, credentialApiKeyId(cred), cred.jwt);
       if (routed.routed) {
         sendUrl = routed.url;
         routingHeaderPairs = routed.headers ? (Object.entries(routed.headers) as UpstreamHeaderPair[]) : undefined;
@@ -320,8 +320,6 @@ export async function proxyRequest(
       url: req.url,
       headerPairs: pairs,
       credential: credentialString(cred),
-      oauthAccessToken: cred.oauthAccessToken,
-      provider: cred.provider,
       appVersion: config.identity.appVersion,
       debug: debug ? (message) => debugLine(reqId, message) : undefined,
       send: (finalPairs) => {
@@ -474,6 +472,7 @@ export async function proxyRequest(
     const outcome = await retryOnCaptchaChallenge({
       captcha,
       appVersion: config.identity.appVersion,
+      ...(cred.jwt ? { captchaAuth: { jwt: cred.jwt, identity: config.identity } } : { captchaAuth: { identity: config.identity } }),
       challengedResp: upstreamResp,
       debug: debug ? (message) => debugLine(reqId, message) : undefined,
       solveAndRetry: (retryHeaders) => {

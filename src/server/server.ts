@@ -39,6 +39,10 @@ interface ServerOptions {
   responseStore?: ResponseStore;
   /** Media routes: ToolHub same-key retry backoff (production 5s; tests ~1ms). */
   mediaRetryDelayMs?: number;
+  /** Media ASR poll cadence override (tests ~1ms; production floor 3s). */
+  mediaAsrPollIntervalMs?: number;
+  /** Media ASR wait override (tests short; production 180s + 1s/audio-s). */
+  mediaAsrWaitMs?: number;
   /**
    * `/login` selection-page backend (serve mode). When absent the `/login`
    * routes are not registered at all — the TUI hosts the same page on its own
@@ -84,6 +88,8 @@ export function createFetchHandler(opts: ServerOptions): (req: Request) => Promi
     auth,
     ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
     ...(opts.mediaRetryDelayMs !== undefined ? { retryDelayMs: opts.mediaRetryDelayMs } : {}),
+    ...(opts.mediaAsrPollIntervalMs !== undefined ? { asrPollIntervalMs: opts.mediaAsrPollIntervalMs } : {}),
+    ...(opts.mediaAsrWaitMs !== undefined ? { asrWaitMs: opts.mediaAsrWaitMs } : {}),
   };
 
   return async (req: Request): Promise<Response> => {
@@ -155,7 +161,7 @@ export function createFetchHandler(opts: ServerOptions): (req: Request) => Promi
       return handleResponsesRoute(req, responsesOpts);
     }
     if (path === "/v1/models" && method === "GET") {
-      return handleListModels(req, config);
+      return handleListModels(req, config, auth);
     }
 
     if (path === "/quota" && method === "GET") {
@@ -202,7 +208,7 @@ export function createFetchHandler(opts: ServerOptions): (req: Request) => Promi
 
     if (config.media.enabled) {
       // Seed-family media faces — Volcano-shaped REST endpoints translated to
-      // the ToolHub / official video_edit MCP upstreams (coding-plan only;
+      // the ToolHub speech upstreams (coding-plan only;
       // the handlers enforce the plan gate with an explicit 400).
       if (path === "/api/v3/auc/bigmodel/recognize/flash" && method === "POST") {
         return handleAsrFlash(req, mediaOpts);

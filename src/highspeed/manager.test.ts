@@ -3,6 +3,7 @@ import {
   HighspeedManager,
   applyHighspeedCardHeaders,
   buildHighspeedCodingPlanAuthHeaders,
+  highspeedAuthFrom,
   highspeedLlmUrl,
   isHighspeedCardRejection,
   rewriteBodyModel,
@@ -462,6 +463,16 @@ describe("highspeed helpers", () => {
     expect(() => buildHighspeedCodingPlanAuthHeaders({ zcodeJwt: "  ", codingPlanAuthorization: "k" })).toThrow("zcode jwt");
     expect(() => buildHighspeedCodingPlanAuthHeaders({ zcodeJwt: "j", codingPlanAuthorization: " " })).toThrow("Coding Plan jwt");
     expect("Bigmodel-Organization" in buildHighspeedCodingPlanAuthHeaders({ zcodeJwt: "j", codingPlanAuthorization: "k" })).toBeFalse();
+  });
+
+  it("highspeedAuthFrom uses the 4.2.1 login token when present (official Wl codingPlanAuthorization), legacy credentialString otherwise", () => {
+    expect(highspeedAuthFrom({
+      apiKey: "k", secret: "s", provider: "zai", jwt: "j", oauthAccessToken: "biz-token",
+    })?.codingPlanAuth).toBe("biz-token");
+    expect(highspeedAuthFrom({
+      apiKey: "k", secret: "s", provider: "zai", jwt: "j",
+    })?.codingPlanAuth).toBe("k.s");
+    expect(highspeedAuthFrom({ apiKey: "k", provider: "zai" })).toBeNull();
   });
 
   it("rewriteBodyModel swaps the model field and tolerates non-JSON", () => {

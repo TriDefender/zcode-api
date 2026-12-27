@@ -17,6 +17,7 @@
  * its startup cost.
  */
 import type * as CaptchaExports from "./captcha.js";
+import type { CaptchaConfigAuth } from "./captcha.js";
 
 /** Shape the callers pass in — satisfied by the real captcha module or test fakes. */
 export type CaptchaModuleLike = Pick<typeof CaptchaExports, "detectCaptchaChallenge" | "getCaptchaToken" | "RETRY_HEADERS">
@@ -159,6 +160,8 @@ export interface CaptchaRetryArgs {
   mapError: (err: Error, phase: "solver" | "dispatch") => Response;
   /** Optional debug line sink. */
   debug?: (message: string) => void;
+  /** Optional auth context for the configs fetch refresh. */
+  captchaAuth?: CaptchaConfigAuth;
 }
 
 /**
@@ -172,7 +175,7 @@ export interface CaptchaRetryArgs {
  * upstream `!ok` branch would wrap the error body a second time.
  */
 export async function retryOnCaptchaChallenge(args: CaptchaRetryArgs): Promise<{ ok: true; resp: Response } | { ok: false; resp: Response }> {
-  const { captcha, appVersion, challengedResp, solveAndRetry, mapError, debug } = args;
+  const { captcha, appVersion, challengedResp, solveAndRetry, mapError, debug, captchaAuth } = args;
   debug?.("captcha challenge — re-solving and retrying once");
   try {
     await challengedResp.body?.cancel();
@@ -181,7 +184,7 @@ export async function retryOnCaptchaChallenge(args: CaptchaRetryArgs): Promise<{
   }
   let fresh: { verifyParam: string; region: string } | null;
   try {
-    fresh = await captcha.getCaptchaToken(appVersion);
+    fresh = await captcha.getCaptchaToken(appVersion, captchaAuth);
   } catch (err) {
     return { ok: false, resp: mapError(err as Error, "solver") };
   }

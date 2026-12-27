@@ -145,16 +145,23 @@ function str(value: unknown): string | undefined {
  * one transient retry (the upload endpoint has no idempotency key; a retry
  * may leave an orphan temp object upstream — mirrors the plugin's cap of one).
  */
-export async function uploadFile(deps: ToolHubDeps, bytes: Uint8Array, mime: string, name: string): Promise<string> {
+export async function uploadFile(
+  deps: ToolHubDeps,
+  bytes: Uint8Array,
+  mime: string,
+  name: string,
+  opts: { attempts?: number; timeoutMs?: number } = {},
+): Promise<string> {
+  const attempts = Math.max(1, opts.attempts ?? 2);
   let result: ToolHubResult | undefined;
   let attempt = 1;
   for (;;) {
     const form = new FormData();
     form.append("file", new Blob([bytes as BlobPart], { type: mime }), name);
-    result = await toolhubPost(deps, "/api/v1/toolhub/files", { body: form, timeoutMs: 60_000 });
+    result = await toolhubPost(deps, "/api/v1/toolhub/files", { body: form, timeoutMs: opts.timeoutMs ?? 60_000 });
     if (result.ok) break;
-    if (attempt >= 2) {
-      throw new MediaUpstreamError(`reference upload failed: ${result.message}`, result.code === 3002 ? "rate_limit" : "upstream");
+    if (attempt >= attempts) {
+      throw new MediaUpstreamError(`upload failed: ${result.message}`, result.code === 3002 ? "rate_limit" : "upstream");
     }
     attempt += 1;
     await sleep(deps.retryDelayMs ?? 5_000);
@@ -260,6 +267,7 @@ export async function submitToolhubTask(
   tool: string,
   body: Record<string, unknown>,
   idempotencyKey?: string,
+  options: { timeoutMs?: number } = {},
 ): Promise<VideoSubmitResult> {
   // Plugin contract: `key = requestId || randomUUID()` — any non-empty string
   // the caller supplies IS the key. Header-safe visible ASCII, ≤128 chars;
@@ -284,7 +292,7 @@ export async function submitToolhubTask(
       result = await toolhubPost(deps, `/api/v1/toolhub/tool/${tool}/invoke`, {
         headers,
         body: JSON.stringify(body),
-        timeoutMs: 60_000,
+        timeoutMs: options.timeoutMs ?? 60_000,
       });
     } catch (err) {
       throw err instanceof MediaUpstreamError
@@ -325,6 +333,39 @@ export interface ToolhubTaskSnapshot {
   output: Record<string, unknown>;
   failure?: { code?: string; message?: string };
   usage?: Record<string, unknown>;
+}
+
+/**
+ * Synchronous ToolHub invoke (e.g. `stepfun_tts/invoke`): one fresh
+ * Idempotency-Key reused across transient retries (`invoke_with_retries`
+ * semantics: default 3 attempts, backoff 5s·2^(n-1)), returns the envelope
+ * `data` object on success without interpreting `data.state`. Callers that
+ * need SUCCEEDED/audio state validation do it on the returned data.
+ */
+export async function invokeToolSync(
+  deps: ToolHubDeps,
+  tool: string,
+  body: Record<string, unknown>,
+  options: { timeoutMs: number; attempts?: number },
+): Promise<Record<string, unknown>> {
+  const attempts = Math.max(1, options.attempts ?? 3);
+  const headers = { "Content-Type": "application/json", "Idempotency-Key": randomUUID() };
+  for (let attempt = 1; ; attempt += 1) {
+    const result = await toolhubPost(deps, `/api/v1/toolhub/tool/${tool}/invoke`, {
+      headers,
+      body: JSON.stringify(body),
+      timeoutMs: options.timeoutMs,
+    });
+    if (result.ok) return result.data;
+    if (attempt >= attempts) {
+      const unconfirmed = result.unconfirmed ? " — the request may already have been accepted; retry after a pause" : "";
+      throw new MediaUpstreamError(
+        `${tool} invoke failed: ${result.message}${unconfirmed}`,
+        result.code === 3002 ? "rate_limit" : "upstream",
+      );
+    }
+    await sleep((deps.retryDelayMs ?? 5_000) * 2 ** (attempt - 1));
+  }
 }
 
 /**

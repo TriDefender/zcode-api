@@ -64,12 +64,40 @@ export const GLM53_MIN_THINKING_BUDGET = 1_024;
  */
 const GLM53_MODEL_PATTERN = /glm-5\.[34](?![0-9])/i;
 
-/** True when `model` belongs to the GLM-5.3 / GLM-5.4 family (`glm-5.3`, `glm-5.3-flash`, `glm-5.4`, ...). The
- *  exported name keeps its `Glm53` prefix: the contract is one family, the
- *  5.4 models share it unchanged. */
 export function isGlm53Model(model: string | undefined): boolean {
   if (!model) return false;
   return GLM53_MODEL_PATTERN.test(model);
+}
+
+/** GLM-5.2 (rev53 `.*GLM-5\.2.*`): effort levels are `disabled | high | max`
+ *  (no `low`), and `disabled` maps to `thinking:{type:"disabled"}` while the
+ *  other levels map to `thinking:{type:"enabled"}` + `output_config.effort`. */
+const GLM52_MODEL_PATTERN = /glm-5\.2(?![0-9])/i;
+
+export function isGlm52Model(model: string | undefined): boolean {
+  if (!model) return false;
+  return GLM52_MODEL_PATTERN.test(model);
+}
+
+/** Map an OpenAI reasoning_effort onto GLM-5.2's `disabled | high | max`. */
+export function normalizeGlm52Effort(effort: string | undefined): "disabled" | "high" | "max" {
+  switch (effort) {
+    case "none":
+    case "disabled":
+      return "disabled";
+    case "xhigh":
+    case "max":
+    case "ultra":
+      return "max";
+    case "minimal":
+    case "light":
+    case "low":
+    case "medium":
+    case "high":
+      return "high";
+    default:
+      return "max";
+  }
 }
 
 /**

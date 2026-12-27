@@ -371,11 +371,10 @@ function b64url(obj: unknown): string {
 function makeProjectJwt(apiKey: string, expSeconds: number): string {
   return `${b64url({ alg: "HS256", typ: "JWT", sign_type: "SIGN" })}.${b64url({ token_use: "project_access", api_key: apiKey, exp: expSeconds })}.sig`;
 }
-const OAUTH = "oauth-es512-token";
 const JWT_CRED = makeProjectJwt("testkey", Math.floor(Date.now() / 1000) + 3600);
 const JWT_URL = "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions";
 
-describe("project-access JWT signing form (bigmodel OAuth)", () => {
+describe("project-access JWT signing form", () => {
   it("parses the JWT form: apiKeyId from the api_key claim, handshake body field accessToken, Bearer auth", async () => {
     // privateCipher must be encrypted under the JWT (the signing secret), AAD = api_key claim
     const fixture = await buildHandshakeFixture(JWT_CRED, "testkey");
@@ -404,61 +403,5 @@ describe("project-access JWT signing form (bigmodel OAuth)", () => {
     expect(hs.body.accessToken).toBe(JWT_CRED);
     expect(hs.auth).toBe(`Bearer ${JWT_CRED}`);
     expect(hs.body.nonce).toMatch(/^[0-9a-f]{32}$/);
-  });
-
-  it("mints a project JWT via getCustomerInfo + access_tokens (bare vs Bearer auth split), then signs", async () => {
-    const mintedJwt = makeProjectJwt("testkey", Math.floor(Date.now() / 1000) + 3600);
-    const fixture = await buildHandshakeFixture(mintedJwt, "testkey");
-    const calls: MockCalls = { handshakes: [] };
-    const mintUrls: string[] = [];
-    const mintAuths: string[] = [];
-    const manager = new ClientSigningManager({
-      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input instanceof Request ? input.url : input);
-        const auth = new Headers(init?.headers).get("authorization") ?? "";
-        if (url.endsWith("/api/biz/customer/getCustomerInfo")) {
-          mintUrls.push(url); mintAuths.push(auth);
-          // bare token (no Bearer) on bigmodel getCustomerInfo
-          expect(auth).toBe(OAUTH);
-          return new Response(JSON.stringify({ code: 200, data: { organizations: [{ organizationId: "org-1", projects: [{ projectId: "proj-1", projectType: "1" }] }] } }), { status: 200 });
-        }
-        if (url.includes("/api_keys/testkey/access_tokens")) {
-          mintUrls.push(url); mintAuths.push(auth);
-          // Bearer form on access_tokens
-          expect(auth).toBe(`Bearer ${OAUTH}`);
-          expect(JSON.parse(String(init?.body))).toEqual({ clientType: "zcode", clientVersion: "4.2.0" });
-          return new Response(JSON.stringify({ code: 200, data: { accessToken: mintedJwt } }), { status: 200 });
-        }
-        if (url.endsWith("/api/paas/c1f3a7e2/v2/client")) {
-          calls.handshakes.push({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown>, auth: new Headers(init?.headers).get("authorization") ?? "" });
-          return new Response(JSON.stringify({ code: 200, data: { privateCipher: fixture.cipherB64 } }), { status: 200 });
-        }
-        throw new Error(`unexpected fetch: ${url}`);
-      }) as unknown as typeof fetch,
-    });
-
-    const signed = await manager.sign(JWT_URL, BASE_PAIRS, {
-      credential: CRED, appVersion: "3.8.1", oauthAccessToken: OAUTH, provider: "zai_cn",
-    });
-    expect(pair(signed, "X-Client-Sig")).toBeDefined();
-    expect(mintUrls.some((u) => u.includes("/api_keys/testkey/access_tokens"))).toBeTrue();
-    // minted JWT form handshake: accessToken body field
-    expect(Object.keys(calls.handshakes[0]!.body)).toContain("accessToken");
-  });
-
-  it("negative-caches mint failures (one mint attempt per cooldown window)", async () => {
-    let mints = 0;
-    const manager = new ClientSigningManager({
-      fetchImpl: (async (input: RequestInfo | URL) => {
-        const url = String(input instanceof Request ? input.url : input);
-        if (url.includes("/access_tokens")) { mints++; return new Response(JSON.stringify({ code: 404 }), { status: 200 }); }
-        if (url.includes("getCustomerInfo")) return new Response(JSON.stringify({ code: 200, data: { organizations: [{ organizationId: "org-1", projects: [{ projectId: "p1" }] }] } }), { status: 200 });
-        throw new Error(`unexpected fetch: ${url}`);
-      }) as unknown as typeof fetch,
-    });
-    const cred = { credential: CRED, appVersion: "3.8.1", oauthAccessToken: OAUTH, provider: "zai_cn" as const };
-    await manager.sign(JWT_URL, BASE_PAIRS, cred);
-    await manager.sign(JWT_URL, BASE_PAIRS, cred);
-    expect(mints).toBe(1); // negative cache: no re-mint inside the window
   });
 });

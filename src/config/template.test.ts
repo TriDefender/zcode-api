@@ -17,7 +17,9 @@ const EXAMPLE_PATH = new URL("../../config.example.yaml", import.meta.url);
 
 describe("config template sync", () => {
   it("EXAMPLE_CONFIG_YAML is byte-identical to config.example.yaml", () => {
-    const onDisk = readFileSync(EXAMPLE_PATH, "utf-8");
+    // Git autocrlf checkouts (Windows) rewrite CRLF on disk while the TS
+    // template-literal import always cooks line endings to LF — normalize.
+    const onDisk = readFileSync(EXAMPLE_PATH, "utf-8").replace(/\r\n/g, "\n");
     expect(EXAMPLE_CONFIG_YAML).toBe(onDisk);
   });
 

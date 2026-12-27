@@ -12,7 +12,6 @@
  * previous snapshot (or none) and requests go to their original URL after a
  * cooldown. See `_reverse/NOTEPAD.md` "Server-side endpoint remapping".
  */
-import { randomUUID } from "node:crypto";
 import { buildIdentityHeaders, identityCacheKey } from "./identity.js";
 import type { ProxyIdentity } from "../config/types.js";
 
@@ -40,7 +39,8 @@ export interface EndpointRoutingOptions {
   /** Origin of the agent-configs endpoint. */
   origin?: string;
   identity: ProxyIdentity;
-  /** Resolves the `x-api-key` sent on the config fetch (coding-plan credential). */
+  /** 4.2.1 `P2a` buildConfigHeaders: resolves the `x-api-key-id` sent on the
+   *  config fetch (requestAuth.apiKeyId for zhipu-account credentials). */
   credential?: () => string | undefined;
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -202,9 +202,9 @@ export class EndpointRoutingService {
     return this.snapshot !== undefined;
   }
 
-  async getRequestVerificationConfig(credential?: string): Promise<RequestVerificationConfig | null> {
+  async getRequestVerificationConfig(apiKeyId?: string): Promise<RequestVerificationConfig | null> {
     try {
-      await this.ensureFresh(credential);
+      await this.ensureFresh(apiKeyId);
     } catch {
       // fail-open: read whatever snapshot we have
     }
@@ -214,13 +214,14 @@ export class EndpointRoutingService {
   /**
    * Resolve a request URL through the mapping table. Never throws: any error
    * resolves to `{ routed: false, url }` so the caller keeps the original URL.
-   * The optional `credential` (coding-plan key) is attached as `x-api-key` on
-   * a mapping refresh fetch, mirroring the client's `sourceHeaders`.
+   * The optional `apiKeyId` is attached as `x-api-key-id` on a mapping refresh
+   * fetch, mirroring the 4.2.1 `P2a` buildConfigHeaders (`requestAuth.apiKeyId`
+   * for zhipu-account credentials; API-key imports send no auth header).
    * `zcodeJwt` (the `zcodejwttoken` slot) feeds the 3.16.2
    * `X-ZCode-Authorization` injection on flagged entries — omitted silently
    * when absent (the un-logged-in client behaves the same).
    */
-  async resolve(url: string, credential?: string, zcodeJwt?: string): Promise<RoutedUrl> {
+  async resolve(url: string, apiKeyId?: string, zcodeJwt?: string): Promise<RoutedUrl> {
     let parsed: URL;
     try {
       parsed = new URL(url);
@@ -228,7 +229,7 @@ export class EndpointRoutingService {
       return { routed: false, url };
     }
     try {
-      await this.ensureFresh(credential);
+      await this.ensureFresh(apiKeyId);
     } catch {
       // fail-open: resolve without a snapshot
     }
@@ -240,32 +241,32 @@ export class EndpointRoutingService {
     return headers ? { routed: true, url: rewritten.href, headers } : { routed: true, url: rewritten.href };
   }
 
-  private async ensureFresh(credential?: string): Promise<void> {
+  private async ensureFresh(apiKeyId?: string): Promise<void> {
     const now = this.now();
     if ((this.snapshot && this.snapshot.expiresAt > now) || this.retryAfter > now) return;
-    const pending = this.refreshPromise ?? this.beginRefresh(credential);
+    const pending = this.refreshPromise ?? this.beginRefresh(apiKeyId);
     await pending;
   }
 
-  private beginRefresh(credential?: string): Promise<void> {
-    const promise = this.refresh(credential).finally(() => {
+  private beginRefresh(apiKeyId?: string): Promise<void> {
+    const promise = this.refresh(apiKeyId).finally(() => {
       if (this.refreshPromise === promise) this.refreshPromise = undefined;
     });
     this.refreshPromise = promise;
     return promise;
   }
 
-  private async refresh(credential?: string): Promise<void> {
-    // 3.12.3: the config fetch's sourceHeaders come from `V6n` → the `TV`
-    // context set (no X-ZCode-Agent, optional X-Device-Mid); the request adds
-    // x-api-key + Accept.
+  private async refresh(apiKeyId?: string): Promise<void> {
+    // 4.2.1 P2a buildConfigHeaders: filtered TV context headers (no
+    // X-ZCode-Agent, optional X-Device-Mid) + Accept + `x-api-key-id` only.
+    // No `x-api-key` and no `x-request-id` on this fetch (official P2a omits
+    // both; the NodeApiClient wrapper is not in this path).
     const headers: Record<string, string> = {
       ...buildIdentityHeaders(this.identity),
       Accept: "application/json",
-      "x-request-id": randomUUID(),
     };
-    const key = credential ?? this.credential?.();
-    if (key) headers["x-api-key"] = key;
+    const key = normalizePrintableHeaderValue(apiKeyId ?? this.credential?.());
+    if (key) headers["x-api-key-id"] = key;
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);

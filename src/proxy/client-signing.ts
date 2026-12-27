@@ -28,16 +28,15 @@
  * start-plan gateway + off-peak paths as defense-in-depth. The 3.12.3–3.14.4
  * gate probe (GET /api/v1/agent/configs, 1h TTL) was removed in lockstep.
  *
- * Credentials without the `{apiKeyId}.{apiKeySecret}` separator (legacy
- * bigmodel keys issued before the copy endpoint returned secretKeys) are
+ * Credentials are either the 3.15.1+ project_access JWT form (`accessToken`
+ * handshake field; AuthManager mints it from the stored login token, see
+ * auth/project-token.ts) or the legacy `{apiKeyId}.{apiKeySecret}` form
+ * (`apiKey` handshake field; pre-4.2.1 stored logins). Anything else is
  * silently skipped — the client hard-throws there; skipping is a deliberate
- * fail-open deviation. Both providers now issue two-part keys, which sign
- * normally.
+ * fail-open deviation.
  *
  * Full protocol: `_reverse/NOTEPAD.md` "Client Request Signing V4".
  */
-import { DEFAULT_APP_VERSION } from "../config/loader.js";
-import type { ProviderId } from "../provider/types.js";
 import type { UpstreamHeaderPair } from "./upstream.js";
 
 const HANDSHAKE_PATH = "/api/paas/c1f3a7e2/v2/client";
@@ -50,8 +49,6 @@ const KDF_INFO_HMAC = "getSignKey_hmac";
 const KDF_INFO_ED25519 = "ed25519_priv";
 const HANDSHAKE_METHOD = "get_sign_key";
 const HANDSHAKE_TIMEOUT_MS = 10_000;
-/** Negative cache after a failed project-token mint (stale token / biz error). */
-const MINT_FAILURE_COOLDOWN_MS = 60_000;
 const VERIFY_SIGNATURE_INVALID = "VERIFY_SIGNATURE_INVALID";
 const VERIFY_APIKEY_EXPIRED = "VERIFY_APIKEY_EXPIRED";
 
@@ -75,15 +72,6 @@ const SIGNING_HEADER_NAMES = new Set([
 export interface SigningCredential {
   credential: string;
   appVersion: string;
-  /**
-   * Raw provider OAuth access token (bigmodel OAuth logins). When present the
-   * manager mints a project-access JWT (`FSr` accessToken form) for the
-   * handshake instead of the `{apiKeyId}.{secret}` form — the official
-   * 3.15.1 client signs OAuth-provisioned accounts with that JWT.
-   */
-  oauthAccessToken?: string;
-  /** Credential flavor — the `oauthAccessToken` JWT-mint path branches on bigmodel AND zai_cn (bigmodel family). */
-  provider?: ProviderId;
 }
 
 export interface SignOutcome {
@@ -279,23 +267,15 @@ function findHeader(pairs: UpstreamHeaderPair[], name: string): string | undefin
 
 export class ClientSigningManager {
   private readonly fetchImpl: typeof fetch;
-  private readonly now: () => number;
   private readonly states = new Map<string, SignerState>();
   private readonly notedKeys = new Set<string>();
-  /** Cached project-access JWT (bigmodel OAuth): keyed by the api credential. */
-  private projectJwt: { credentialKey: string; jwt: string; expMs: number } | null = null;
-  /** Negative cache after a failed project-token mint (stale OAuth token etc.). */
-  private mintNegUntil = 0;
-  private mintInFlight: Promise<ParsedSigningCredential | undefined> | null = null;
   onEvent?: (message: string) => void;
 
   constructor(opts: {
     fetchImpl?: typeof fetch;
-    now?: () => number;
     onEvent?: (message: string) => void;
   } = {}) {
     this.fetchImpl = opts.fetchImpl ?? fetch;
-    this.now = opts.now ?? Date.now;
     this.onEvent = opts.onEvent;
   }
 
@@ -331,9 +311,11 @@ export class ClientSigningManager {
     const state = this.stateFor(stateKey);
     if (state.bypass) return { pairs, signed: false };
 
-    const parsedCred = await this.resolveParsedCredential(cred, stateKey);
+    // AuthManager resolves the effective credential: project-access JWT form
+    // (4.2.1, minted by auth/project-token.ts) or legacy `{apiKeyId}.{secret}`.
+    const parsedCred = parseSigningCredentialForm(cred.credential);
     if (!parsedCred) {
-      this.noteOnce(stateKey, "credential has no {apiKeyId}.{apiKeySecret} separator — signing skipped");
+      this.noteOnce(stateKey, "credential is neither a project_access JWT nor {apiKeyId}.{secret} — signing skipped");
       return { pairs, signed: false };
     }
 
@@ -456,125 +438,6 @@ export class ClientSigningManager {
     return state;
   }
 
-  /**
-   * Resolve the signing credential form. Bigmodel OAuth logins mint a
-   * project-access JWT from the raw OAuth token (live-verified 2026-10-12:
-   * the apiKey form handshakes 200 but its privateCipher can never be
-   * decrypted on bigmodel) and cache it until 5 minutes before the JWT exp.
-   * Any mint failure falls back to the apiKey form (unsigned via the usual
-   * ladder). Z.AI keys pass through unchanged (apiKey form, live-verified).
-   */
-  private async resolveParsedCredential(cred: SigningCredential, stateKey: string): Promise<ParsedSigningCredential | undefined> {
-    const direct = parseSigningCredentialForm(cred.credential);
-    if (direct?.handshakeField === "accessToken") return direct;
-    // zai_cn folds into the BIGMODEL signing path (the raw OAuth token mints
-    // the project-access JWT — desktop resolveStartPlanFamilyFromOAuthProvider
-    // maps zai_cn → "bigmodel"; NOTEPAD「2026-11-14 增补」§D).
-    if (!cred.oauthAccessToken || (cred.provider !== "bigmodel" && cred.provider !== "zai_cn")) return direct;
-
-    const now = this.now();
-    if (this.projectJwt && this.projectJwt.credentialKey === cred.credential && this.projectJwt.expMs - 5 * 60_000 > now) {
-      const cached = parseSigningCredentialForm(this.projectJwt.jwt);
-      if (cached) return cached;
-      this.projectJwt = null; // stale/malformed cache entry — fall through to a fresh mint
-    }
-    if (now < this.mintNegUntil) return direct;
-    if (this.mintInFlight) return this.mintInFlight;
-
-    const promise = this.mintProjectJwt(cred.oauthAccessToken, direct?.apiKeyId)
-      .then((minted) => {
-        if (!minted) {
-          // negative-cache so a stale OAuth token can't burn two doomed
-          // fetches on every request (mirrors the highspeed manager's gate)
-          this.mintNegUntil = this.now() + MINT_FAILURE_COOLDOWN_MS;
-          return direct;
-        }
-        const parsed = parseSigningCredentialForm(minted.jwt);
-        if (!parsed) {
-          // strict parse rejected the minted token — don't cache it, don't
-          // disable signing; the apiKey form stays available
-          this.mintNegUntil = this.now() + MINT_FAILURE_COOLDOWN_MS;
-          this.noteOnce("pt-parse", "minted project token failed strict parse — falling back to apiKey form");
-          return direct;
-        }
-        this.projectJwt = { credentialKey: cred.credential, jwt: minted.jwt, expMs: minted.expMs };
-        // the private key is keyed to the previous secret — force a re-handshake
-        this.invalidateState(stateKey);
-        return parsed;
-      })
-      .finally(() => {
-        if (this.mintInFlight === promise) this.mintInFlight = null;
-      });
-    this.mintInFlight = promise;
-    return promise;
-  }
-
-  /**
-   * Mirror of the 3.15.1 ProjectAccessTokenClient: getCustomerInfo (bare
-   * OAuth token — no Bearer on bigmodel) resolves the default org/project
-   * (name contains 默认机构/默认项目 preferred, else first, projectType "2"
-   * excluded), then `…/api_keys/{apiKeyId}/access_tokens` (Bearer) mints the
-   * `project_access` JWT.
-   */
-  private async mintProjectJwt(oauthAccessToken: string, apiKeyId: string | undefined): Promise<{ jwt: string; expMs: number } | null> {
-    if (!apiKeyId) {
-      this.noteOnce("pt-key", "project token mint skipped: credential has no apiKeyId segment");
-      return null;
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15_000);
-    try {
-      const bare = oauthAccessToken.startsWith("Bearer ") ? oauthAccessToken.slice(7).trim() : oauthAccessToken;
-      const infoResp = await this.fetchImpl("https://bigmodel.cn/api/biz/customer/getCustomerInfo", {
-        headers: { Authorization: bare, "Content-Type": "application/json" },
-        redirect: "manual",
-        signal: controller.signal,
-      });
-      const info = await infoResp.json() as {
-        data?: {
-          organizations?: Array<{
-            organizationId?: string; organizationName?: string;
-            projects?: Array<{ projectId?: string; projectName?: string; projectType?: string | number }>;
-          }>;
-        };
-      };
-      const orgs = (info.data?.organizations ?? [])
-        .map((o) => ({ ...o, projects: (o.projects ?? []).filter((p) => String(p.projectType ?? "").trim() !== "2") }))
-        .filter((o) => o.organizationId && o.projects.length > 0);
-      const org = orgs.find((o) => o.organizationName?.includes("默认机构")) ?? orgs[0];
-      const project = org?.projects.find((p) => p.projectName?.includes("默认项目")) ?? org?.projects[0];
-      if (!org?.organizationId || !project?.projectId) {
-        this.noteOnce("pt-project", "project token mint failed: no usable org/project in getCustomerInfo (re-login may help)");
-        return null;
-      }
-      const ptResp = await this.fetchImpl(`https://bigmodel.cn/api/biz/v1/organization/${encodeURIComponent(org.organizationId)}/projects/${encodeURIComponent(project.projectId)}/api_keys/${encodeURIComponent(apiKeyId)}/access_tokens`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${bare}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ clientType: "zcode", clientVersion: DEFAULT_APP_VERSION }),
-        redirect: "manual",
-        signal: controller.signal,
-      });
-      const pt = await ptResp.json() as { code?: number; data?: { accessToken?: string; enabled?: boolean } };
-      const jwt = pt.data?.accessToken;
-      if (pt.code !== 200 || !jwt) {
-        this.noteOnce("pt-mint", `project token mint rejected (code=${pt.code ?? ptResp.status})`);
-        return null;
-      }
-      let expMs = this.now() + 60 * 60_000;
-      try {
-        const payload = JSON.parse(Buffer.from(jwt.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8")) as { exp?: number };
-        if (typeof payload.exp === "number") expMs = payload.exp * 1000;
-      } catch { /* keep fallback expiry */ }
-      this.noteOnce("pt-ok", "project access token minted — signing with the accessToken (JWT) form");
-      return { jwt, expMs };
-    } catch {
-      this.noteOnce("pt-network", "project token mint failed (network/timeout)");
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
   private async ensurePrivateKey(
     state: SignerState,
     parsedCred: ParsedSigningCredential,
@@ -649,10 +512,6 @@ export interface SendWithSigningParams {
   headerPairs: UpstreamHeaderPair[];
   credential: string;
   appVersion: string;
-  /** Raw provider OAuth token — enables the project-access JWT signing form (bigmodel family incl. zai_cn). */
-  oauthAccessToken?: string;
-  /** Credential flavor — the JWT-mint path branches on bigmodel AND zai_cn (bigmodel family). */
-  provider?: ProviderId;
   send: (headerPairs: UpstreamHeaderPair[]) => Promise<Response>;
   debug?: (message: string) => void;
 }
@@ -666,10 +525,10 @@ export async function sendWithClientSigning(
   signer: ClientSigningManager | null,
   params: SendWithSigningParams,
 ): Promise<Response> {
-  const { url, headerPairs, credential, appVersion, oauthAccessToken, provider, send, debug } = params;
+  const { url, headerPairs, credential, appVersion, send, debug } = params;
   if (!signer) return send(headerPairs);
 
-  const signingCred = { credential, appVersion, ...(oauthAccessToken ? { oauthAccessToken } : {}), ...(provider ? { provider } : {}) };
+  const signingCred = { credential, appVersion };
   const first = await signer.signWithStatus(url, headerPairs, signingCred);
   let resp = await send(first.pairs);
   if (!first.signed || !await signer.isVerifyFailure(resp)) return resp;

@@ -49,7 +49,7 @@ import {
 import { resolvedHighspeedLlmUrl } from "../highspeed/provider-config.js";
 import { buildAnthropicMetadataUserId } from "./trace-headers.js";
 import { resolveUpstreamAttribution } from "./attribution.js";
-import { credentialString } from "../auth/types.js";
+import { credentialApiKeyId, credentialString } from "../auth/types.js";
 import { translateRequestOpenAIToAnthropic, translateResponseAnthropicToOpenAI } from "../translator/openai-to-anthropic.js";
 import { anthropicSseToOpenaiSse, AnthropicStreamError } from "../translator/sse-translator.js";
 import type { AnthropicMessagesRequest, AnthropicMessagesResponse } from "../translator/types.js";
@@ -235,7 +235,7 @@ export async function handleResponses(
   // glm-5.3）；抽中挂卡后改写模型为卡上模型、换装 JWT 鉴权套装并 reroute 到
   // highspeed 专属推理端点（`HighspeedManager.llmUrl`（`highspeedLlmUrl()`），
   // 2026-11-09 补齐）；挂卡请求永不签名（官方静态规则）。
-  const highspeedManager = opts.highspeed !== undefined ? opts.highspeed : getDefaultHighspeedManager(opts.config);
+  const highspeedManager = opts.highspeed !== undefined ? opts.highspeed : getDefaultHighspeedManager(opts.config, cred.jwt);
   let highspeedCard: HighspeedCard | undefined;
   let highspeedAuth: HighspeedAuth | undefined;
   let highspeedOrigBody: string | undefined;
@@ -271,7 +271,7 @@ export async function handleResponses(
     try {
       captchaHeaders = await acquireCaptchaWithRetry(async () => {
         const captcha = opts.captcha ?? (await loadCaptcha());
-        const token = await captcha.getCaptchaToken(opts.config.identity.appVersion);
+        const token = await captcha.getCaptchaToken(opts.config.identity.appVersion, { ...(cred.jwt ? { jwt: cred.jwt } : {}), identity: opts.config.identity });
         return token ? { [captcha.RETRY_HEADERS.PARAM]: token.verifyParam, [captcha.RETRY_HEADERS.REGION]: token.region } : undefined;
       }, {
         budgetMs: resolveCaptchaAcquireBudgetMs(process.env.CAPTCHA_ACQUIRE_BUDGET_MS),
@@ -323,7 +323,7 @@ export async function handleResponses(
   // 官方 3.15.1 静态规则：highspeed mode 的推理请求永不签名（`TUs` 返回 false）。
   let signer = highspeedCard ? null : (opts.clientSigning !== undefined ? opts.clientSigning : getDefaultClientSigning(opts.config));
   const dispatch = async (pairs: UpstreamHeaderPair[]): Promise<Response> => {
-    const routed = routing ? await routing.resolve(upstreamUrl, credentialString(cred), cred.jwt) : null;
+    const routed = routing ? await routing.resolve(upstreamUrl, credentialApiKeyId(cred), cred.jwt) : null;
     const sendUrl = routed?.routed ? routed.url : upstreamUrl;
     const routingHeaderPairs = routed?.headers
       ? (Object.entries(routed.headers) as UpstreamHeaderPair[])
@@ -335,8 +335,6 @@ export async function handleResponses(
       url: upstreamUrl,
       headerPairs: pairs,
       credential: credentialString(cred),
-      oauthAccessToken: cred.oauthAccessToken,
-      provider: cred.provider,
       appVersion: opts.config.identity.appVersion,
       debug: debug ? (message) => console.log(`[responses] ${message}`) : undefined,
       send: (finalPairs) => {
@@ -418,6 +416,7 @@ export async function handleResponses(
       const outcome = await retryOnCaptchaChallenge({
         captcha,
         appVersion: opts.config.identity.appVersion,
+        ...(cred.jwt ? { captchaAuth: { jwt: cred.jwt, identity: opts.config.identity } } : { captchaAuth: { identity: opts.config.identity } }),
         challengedResp: upstreamResp,
         debug: debug ? (message) => console.log(`[responses] ${message}`) : undefined,
         solveAndRetry: (retryHeaders) => dispatch(

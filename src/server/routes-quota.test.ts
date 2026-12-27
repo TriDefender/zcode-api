@@ -14,6 +14,7 @@ import os from "node:os";
 import { collectQuotaSnapshot, handleQuota } from "./routes-quota.js";
 import type { ProxyConfig } from "../config/types.js";
 import type { Credential } from "../auth/types.js";
+import { __resetProjectTokenCacheForTests } from "../auth/project-token.js";
 
 function makeConfig(overrides: Partial<ProxyConfig> = {}): ProxyConfig {
   return {
@@ -319,6 +320,35 @@ describe("collectQuotaSnapshot coding plane", () => {
     expect(snap.errors.length).toBe(1);
     expect(snap.errors[0]).toContain("no plan JWT");
     expect(snap.codingPlan).toEqual({ level: null, limits: [{ type: "TIME_LIMIT", remaining: 36, total: 120 }] });
+  });
+
+  it("4.2.1 login credential: mints a project_access JWT and sends it on the monitor plane", async () => {
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const b64 = (obj: unknown) => Buffer.from(JSON.stringify(obj)).toString("base64url");
+    const projectJwt = `${b64({ alg: "HS256", typ: "JWT", sign_type: "SIGN" })}.${b64({ token_use: "project_access", api_key: "keyid", exp })}.sig`;
+    const mintFetch = (async (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith("/api/biz/customer/getCustomerInfo")) {
+        return new Response(JSON.stringify({
+          code: 200,
+          data: { organizations: [{ organizationId: "o1", organizationName: "默认机构", projects: [{ projectId: "p1", projectName: "默认项目" }] }] },
+        }), { status: 200 });
+      }
+      if (url.includes("/api_keys/keyid/access_tokens")) {
+        return new Response(JSON.stringify({ code: 200, data: { enable: true, accessToken: projectJwt, tokenType: "Bearer", expiresIn: 18000 } }), { status: 200 });
+      }
+      throw new Error(`unexpected mint fetch: ${url}`);
+    }) as unknown as typeof fetch;
+    const newCred: Credential = { apiKey: "keyid", provider: "zai", oauthAccessToken: "quotaBizTok", jwt: makeJwt() };
+    const { fetchImpl, calls } = makeBillingFetch();
+    try {
+      await collectQuotaSnapshot(makeConfig(), fetchImpl, async () => newCred, { fetchImpl: mintFetch, now: () => Date.now() });
+      const monitor = planeCalls(calls, "monitor");
+      expect(monitor.length).toBe(1);
+      expect(monitor[0]!.headers["authorization"]).toBe(projectJwt);
+    } finally {
+      __resetProjectTokenCacheForTests();
+    }
   });
 
   it("unusable coding origin → coding plane silently skipped (fail-open)", async () => {

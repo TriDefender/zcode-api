@@ -62,6 +62,29 @@ function captureReq(req: Request) {
 }
 
 describe("createOffPeakClient — header composition", () => {
+  it("with identity: mirrors NodeApiClient context headers + x-request-id while keeping business headers", async () => {
+    let captured: Headers | undefined;
+    const fetchImpl = makeMockFetch(async (req) => {
+      captured = req.headers;
+      return jsonResp({ can_take_number: true });
+    });
+    const client = createOffPeakClient({
+      origin: "https://zcode.z.ai",
+      credentials: { ...CRED, bigmodelOrganization: "org-1", bigmodelProject: "proj-1" },
+      identity: { appVersion: "4.2.1", sourceTitle: "cli", refererOrigin: "https://zcode.z.ai", deviceMid: "11111111-2222-4333-8444-555555555555" },
+      fetchImpl,
+    });
+    await client.getAvailability();
+    expect(captured!.get("authorization")).toBe("Bearer test-jwt-token");
+    expect(captured!.get("x-coding-plan-api-key")).toBe("test-api-key");
+    expect(captured!.get("x-title")).toBe("Z Code@electron");
+    expect(captured!.get("x-zcode-app-version")).toBe("4.2.1");
+    expect(captured!.get("x-device-mid")).toBe("11111111-2222-4333-8444-555555555555");
+    expect(captured!.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(captured!.get("bigmodel-organization")).toBe("org-1");
+    expect(captured!.get("bigmodel-project")).toBe("proj-1");
+  });
+
   it("sends Authorization + X-Coding-Plan-Api-Key on every request", async () => {
     let captured: ReturnType<typeof captureReq> | undefined;
     const fetchImpl = makeMockFetch(async (req) => {

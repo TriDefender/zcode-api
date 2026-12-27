@@ -2,6 +2,7 @@
  * Auth manager — resolves the upstream credential from the OAuth login flow.
  */
 import type { Credential } from "./types.js";
+import { resolveEffectiveCredential, type ProjectTokenDeps } from "./project-token.js";
 
 /**
  * Resolves the upstream credential to inject into proxied requests.
@@ -13,8 +14,17 @@ import type { Credential } from "./types.js";
 export class AuthManager {
   private oauthCred: Credential | null = null;
 
+  constructor(private readonly projectTokenDeps?: ProjectTokenDeps) {}
+
   /**
    * Returns the current credential or throws when none is stored.
+   *
+   * 4.2.1 alignment: when the stored credential carries a login token
+   * (`oauthAccessToken`), the returned credential's `apiKey` is the live
+   * project_access JWT minted from it (cached until expiry-refresh lead;
+   * mint failure falls back to the stored credential fail-open). Credentials
+   * without a login token (legacy `{apiKey}.{secret}` stores, API-key
+   * imports) are returned unchanged.
    *
    * There is no proactive refresh: the login flows never populate
    * `expiresAt`, so expiry surfaces as an upstream 401, not here. The guard
@@ -26,7 +36,7 @@ export class AuthManager {
         this.oauthCred = null;
         throw new Error("OAuth credential expired; re-authentication required — run: zcode-proxy auth login");
       }
-      return this.oauthCred;
+      return resolveEffectiveCredential(this.oauthCred, this.projectTokenDeps);
     }
     throw new Error("OAuth credential not available — run: zcode-proxy auth login");
   }

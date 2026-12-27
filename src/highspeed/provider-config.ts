@@ -18,15 +18,26 @@
  * @see _reverse/NOTEPAD.md "C. HighSpeed 加速卡平面"（推理端点更正 + 热更新链）
  */
 
+import { buildNodeApiClientHeaders } from "../proxy/identity.js";
+import type { ProxyIdentity } from "../config/types.js";
+
 export type HighspeedFamily = "zai" | "bigmodel";
 
 const CONFIGS_TIMEOUT_MS = 15_000; // host `da=15e3` (getClientConfigs apiClient timeout)
 const CDN_TIMEOUT_MS = 20_000; // bundle `U0r` client-config flow timeout
-const SNAPSHOT_TTL_MS = 60 * 60 * 1000; // host clientConfigSnapshot TTL `zEe=3600e3`
-const DEFAULT_PLATFORM = "win32-x64"; // captcha.ts client/configs convention
+const DEFAULT_REFRESH_INTERVAL_SECONDS = 3600; // bundle `Lft` U$s=3600 / clamp z$s=60..$$s=3600
+
+/** Bundle `emt` resolveZCodeBuiltinClientPlatform / host `XA`: windows-x86_64 etc. */
+export function resolveClientConfigPlatform(): string {
+  const platform = process.platform === "win32" ? "windows" : process.platform;
+  const arch = process.arch === "arm64" ? "aarch64" : process.arch === "x64" ? "x86_64" : process.arch;
+  return `${platform}-${arch}`;
+}
 
 interface ProviderConfigSnapshot {
   bases: Partial<Record<HighspeedFamily, string>>;
+  /** providerConfigRules.providerRules[].config.builtinModelIds, lowercased and keyed by providerId. */
+  providerModels: Record<string, string[]>;
   expiresAt: number;
 }
 
@@ -70,36 +81,82 @@ export function extractHighspeedBaseUrls(json: unknown): Partial<Record<Highspee
   return bases;
 }
 
+/**
+ * Extract each provider rule's `builtinModelIds` (the official advertised
+ * coding-plan / start-plan / highspeed model lists) from a zcode-builtin
+ * provider config JSON, keyed by account providerId. Model ids are lowercased
+ * to match this proxy's catalog (`GLM-5.4` → `glm-5.4`).
+ */
+export function extractProviderModelLists(json: unknown): Record<string, string[]> {
+  const rules = (json as {
+    config?: { providerConfigRules?: { providerRules?: unknown } };
+  })?.config?.providerConfigRules?.providerRules;
+  if (!Array.isArray(rules)) return {};
+  const out: Record<string, string[]> = {};
+  for (const rule of rules) {
+    if (!rule || typeof rule !== "object") continue;
+    const id = (rule as { providerId?: unknown }).providerId;
+    const config = (rule as { config?: { builtinModelIds?: unknown } }).config;
+    if (typeof id !== "string" || !Array.isArray(config?.builtinModelIds)) continue;
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of config.builtinModelIds) {
+      if (typeof raw !== "string") continue;
+      const id = raw.trim().toLowerCase();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+    if (ids.length > 0) out[id] = ids;
+  }
+  return out;
+}
+
 /** Resolve the two-stage fetch (configs → CDN) into a fresh snapshot. */
 async function fetchSnapshot(opts: {
   origin: string;
   appVersion: string;
   platform: string;
   now: () => number;
+  identity?: ProxyIdentity;
+  authorization?: string;
 }): Promise<ProviderConfigSnapshot | null> {
   const configsUrl = `${opts.origin.replace(/\/+$/u, "")}/api/v1/client/configs`
     + `?app_version=${encodeURIComponent(opts.appVersion)}&platform=${encodeURIComponent(opts.platform)}`;
 
-  const configsJson = (await fetchJson(configsUrl, CONFIGS_TIMEOUT_MS, "client/configs")) as {
-    data?: { configs?: { builtin_provider_config_json?: unknown } };
+  const explicit: Record<string, string> = {};
+  if (opts.authorization) explicit.Authorization = opts.authorization;
+  const headers: HeadersInit = opts.identity
+    ? buildNodeApiClientHeaders(opts.identity, explicit)
+    : explicit;
+  const configsJson = (await fetchJson(configsUrl, CONFIGS_TIMEOUT_MS, "client/configs", headers)) as {
+    data?: { configs?: { builtin_provider_config_json?: unknown; clientConfigRefreshIntervalSeconds?: unknown } };
   };
   const cdnUrl = configsJson?.data?.configs?.builtin_provider_config_json;
   if (typeof cdnUrl !== "string" || !cdnUrl.trim()) return null; // absent → keep default
 
+  // Bundle Lft: server-controlled refresh interval, clamp [60, 3600]s, default 1h.
+  const rawInterval = configsJson?.data?.configs?.clientConfigRefreshIntervalSeconds;
+  const intervalSeconds = typeof rawInterval === "number" && Number.isFinite(rawInterval) && rawInterval > 0
+    ? Math.min(Math.max(Math.floor(rawInterval), 60), 3600)
+    : DEFAULT_REFRESH_INTERVAL_SECONDS;
+
+  // CDN release fetch carries no Authorization (bundle A5r calls c(new URL(v)) bare).
   const cdnJson = await fetchJson(cdnUrl.trim(), CDN_TIMEOUT_MS, "provider-config cdn");
   const bases = extractHighspeedBaseUrls(cdnJson);
-  if (!bases.zai && !bases.bigmodel) return null; // document without our entries → keep default
-  return { bases, expiresAt: opts.now() + SNAPSHOT_TTL_MS };
+  const providerModels = extractProviderModelLists(cdnJson);
+  if (!bases.zai && !bases.bigmodel && Object.keys(providerModels).length === 0) return null;
+  return { bases, providerModels, expiresAt: opts.now() + intervalSeconds * 1000 };
 }
 
 /** Fetch + parse JSON, bounding headers AND body by `ms` (abort-linked). */
-async function fetchJson(url: string, ms: number, what: string): Promise<unknown> {
+async function fetchJson(url: string, ms: number, what: string, headers?: HeadersInit): Promise<unknown> {
   const doFetch = providerConfigFetch ?? fetch;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const pipeline = (async () => {
-      const resp = await doFetch(url, { signal: controller.signal });
+      const resp = await doFetch(url, { signal: controller.signal, ...(headers ? { headers } : {}) });
       if (!resp.ok) {
         void resp.body?.cancel().catch(() => {});
         throw new Error(`${what} HTTP ${resp.status}`);
@@ -130,6 +187,8 @@ export function warmHighspeedProviderConfig(opts: {
   appVersion: string;
   platform?: string;
   now?: () => number;
+  identity?: ProxyIdentity;
+  authorization?: string;
 }): Promise<void> {
   const now = opts.now ?? Date.now;
   if (snapshot && snapshot.expiresAt > now()) return Promise.resolve();
@@ -139,8 +198,10 @@ export function warmHighspeedProviderConfig(opts: {
       const fresh = await fetchSnapshot({
         origin: opts.origin,
         appVersion: opts.appVersion,
-        platform: opts.platform ?? DEFAULT_PLATFORM,
+        platform: opts.platform ?? resolveClientConfigPlatform(),
         now,
+        ...(opts.identity ? { identity: opts.identity } : {}),
+        ...(opts.authorization ? { authorization: opts.authorization } : {}),
       });
       if (fresh) snapshot = fresh;
     } catch {
@@ -152,6 +213,19 @@ export function warmHighspeedProviderConfig(opts: {
   return inFlight;
 }
 
+/** Fire-and-forget warm of the shared zcode-builtin snapshot from proxy config + JWT. */
+export function warmProviderConfigForCredential(
+  config: { endpointRouting: { origin: string }; identity: ProxyIdentity },
+  jwt?: string,
+): Promise<void> {
+  return warmHighspeedProviderConfig({
+    origin: config.endpointRouting.origin || "https://zcode.z.ai",
+    appVersion: config.identity.appVersion,
+    identity: config.identity,
+    ...(jwt ? { authorization: `Bearer ${jwt}` } : {}),
+  });
+}
+
 /**
  * Carded-LLM URL override for this credential family, or null when no
  * snapshot has resolved (callers fall back to `HighspeedManager.llmUrl`).
@@ -160,4 +234,42 @@ export function warmHighspeedProviderConfig(opts: {
 export function resolvedHighspeedLlmUrl(family: HighspeedFamily): string | null {
   const base = snapshot?.bases[family];
   return base ? `${base.replace(/\/+$/u, "")}/v1/messages` : null;
+}
+
+/**
+ * Remote zcode-builtin `providerRules[].config.builtinModelIds` for this
+ * proxy's provider/plan (official account provider ids):
+ *   zai / zai_cn(bigmodel) × coding-plan → account:{family}-individual-coding-plan
+ *   zai / zai_cn(bigmodel) × start-plan  → account:{family}-start-plan
+ * Returns null when no remote snapshot has resolved (caller falls back to the
+ * pinned default list).
+ */
+export function resolvedProviderModelIds(
+  provider: "zai" | "zai_cn" | "bigmodel",
+  plan: "coding-plan" | "start-plan",
+): string[] | null {
+  const family = provider === "zai" ? "zai" : "bigmodel";
+  const mode = plan === "start-plan" ? "start-plan" : "individual-coding-plan";
+  const ids = snapshot?.providerModels[`account:${family}-${mode}`];
+  return ids && ids.length > 0 ? [...ids] : null;
+}
+
+/**
+ * Effective advertised model list: a remote zcode-builtin provider list
+ * overrides the built-in default when the user did not pin `models:` in YAML
+ * (`modelsExplicit === false`; legacy default-valued lists also count as
+ * unpinned — see config/loader.ts). Explicit config lists always win.
+ */
+export function resolveEffectiveModelIds(config: {
+  models: string[];
+  modelsExplicit?: boolean;
+  defaultModel: string;
+  provider: "zai" | "zai_cn";
+  plan: "coding-plan" | "start-plan";
+}): string[] {
+  if (config.modelsExplicit !== false) return config.models;
+  const remote = resolvedProviderModelIds(config.provider, config.plan);
+  if (!remote) return config.models;
+  if (!remote.includes(config.defaultModel)) remote.push(config.defaultModel);
+  return remote;
 }

@@ -27,7 +27,8 @@
 import { randomUUID } from "node:crypto";
 import type { UpstreamHeaderPair } from "../proxy/upstream.js";
 import type { Credential } from "../auth/types.js";
-import { credentialString } from "../auth/types.js";
+import { codingPlanLoginToken } from "../auth/types.js";
+import type { ProxyIdentity } from "../config/types.js";
 import { warmHighspeedProviderConfig, type HighspeedFamily } from "./provider-config.js";
 
 const DRAW_PATH = "/api/v1/highspeed/draw";
@@ -445,10 +446,15 @@ let defaultManagerKey = "";
  */
 export function getDefaultHighspeedManager(config: {
   highspeed: { enabled: boolean; origin: string; models: string[] };
-  identity: { deviceMid?: string; appVersion: string };
-}): HighspeedManager | null {
+  identity: ProxyIdentity;
+}, zcodeJwt?: string): HighspeedManager | null {
   if (!config.highspeed.enabled) return null;
-  void warmHighspeedProviderConfig({ origin: config.highspeed.origin, appVersion: config.identity.appVersion });
+  void warmHighspeedProviderConfig({
+    origin: config.highspeed.origin,
+    appVersion: config.identity.appVersion,
+    identity: config.identity,
+    ...(zcodeJwt ? { authorization: `Bearer ${zcodeJwt}` } : {}),
+  });
   const key = `${config.highspeed.origin}\n${config.highspeed.models.join(",")}`;
   if (!defaultManager || key !== defaultManagerKey) {
     defaultManager?.stop();
@@ -631,7 +637,7 @@ export function highspeedAuthFrom(cred: Credential): HighspeedAuth | null {
   if (!cred.jwt?.trim()) return null;
   return {
     jwt: cred.jwt,
-    codingPlanAuth: credentialString(cred),
+    codingPlanAuth: codingPlanLoginToken(cred),
     // WIRE-namespace boundary: the official entitlement keys are
     // account:zai-highspeed-card / account:bigmodel-highspeed-card — the
     // zai_cn CONFIG family maps to the bigmodel WIRE label here (2026-11-22

@@ -317,3 +317,27 @@ describe("McpAggregateServer — local media tools (proxy-hosted)", () => {
     expect(seen[0].headers.authorization).toBe("Bearer jwt-1");
   });
 });
+
+describe("buildOfficialMcpAuthHeaders — 4.2.1 login-token plane", () => {
+  it("prefers the stored login token (zai business token / bigmodel OAuth token) over legacy apiKey.secret", () => {
+    const headers = buildOfficialMcpAuthHeaders({
+      apiKey: "sk-id",
+      secret: "sec",
+      provider: "zai",
+      jwt: "jwt-1",
+      oauthAccessToken: "biz-token",
+    }).headers;
+    expect(headers["X-Bigmodel-Authorization"]).toBe("Bearer biz-token");
+    expect(headers.Authorization).toBe("Bearer jwt-1");
+  });
+
+  it("keeps the legacy apiKey.secret fallback when no login token exists", () => {
+    const headers = buildOfficialMcpAuthHeaders({
+      apiKey: "sk-id",
+      secret: "sec",
+      provider: "zai",
+      jwt: "jwt-1",
+    }).headers;
+    expect(headers["X-Bigmodel-Authorization"]).toBe("Bearer sk-id.sec");
+  });
+});

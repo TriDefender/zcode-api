@@ -31,6 +31,7 @@ import type { ConfigProviderId, ProviderId } from "../provider/types.js";
 import { credentialFamily } from "../provider/providers.js";
 import { LogPane, type LogLevel } from "./log-pane.js";
 import { checkForUpdate, createUpdateCheckQueue } from "../update/check.js";
+import { resolveEffectiveModelIds, warmProviderConfigForCredential } from "../highspeed/provider-config.js";
 import { KeyParser, type KeyAction } from "./keys.js";
 import { buildFrame, findRegion, type ClickAction, type ClickRegion, type Frame, type QuotaState } from "./frame.js";
 
@@ -192,7 +193,7 @@ export async function runTui(args: ServeArgs): Promise<void> {
         serverStatus: state.serverStatus,
         serverUrl: state.serverUrl,
         serverError: state.serverError,
-        modelCount: config.models.length,
+        modelCount: resolveEffectiveModelIds(config).length,
         responsesEnabled: config.responses.enabled,
         claimAuto: config.claim.enabled && config.claim.auto,
         quota: state.quota,
@@ -333,6 +334,7 @@ export async function runTui(args: ServeArgs): Promise<void> {
       return;
     }
     auth.setOAuthCredential(cred);
+    if (config.modelsExplicit === false) void warmProviderConfigForCredential(config, cred.jwt);
     try {
       const s = await startServer(buildServerOptions(config, auth, args.debug));
       serverRef.current = s;
@@ -375,7 +377,13 @@ export async function runTui(args: ServeArgs): Promise<void> {
     backgroundJobsStarted = true;
     if (config.plan === "start-plan") {
       import("../proxy/captcha.js")
-        .then((m) => m.startCaptchaPool(config.identity.appVersion))
+        .then(async (m) => {
+          const cred = await auth.getCredential().catch(() => null);
+          await m.startCaptchaPool(config.identity.appVersion, {
+            ...(cred?.jwt ? { jwt: cred.jwt } : {}),
+            identity: config.identity,
+          });
+        })
         .catch((err) => console.error(`[captcha] pool warmup failed: ${(err as Error).message}`));
     }
     if (config.claim.enabled && config.claim.auto) {

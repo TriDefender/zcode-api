@@ -47,11 +47,14 @@ export const MODELS: ModelDef[] = [
 ];
 
 /**
- * Default advertised pair for `/v1/models` and the webui picker, used when
- * config.yaml omits `models:` (mirrored by loader DEFAULTS.MODELS). Do not
- * trim MODELS itself to match: the translator still needs the full catalog
- * for maxOutputTokens clamps and reasoning detection on unadvertised (but
- * forwardable) models. The live advertised list is config.models —
- * handleListModels enriches it with MODELS catalog metadata.
+ * Default advertised list for `/v1/models` and the webui picker, used when
+ * config.yaml omits `models:` (mirrored by loader DEFAULTS.MODELS). Mirrors
+ * the bundled ZCode 4.2.1 rev53 coding-plan provider rule
+ * `account:{zai|bigmodel}-individual-coding-plan.config.builtinModelIds`
+ * (GLM-5.4 / GLM-5.3 / GLM-5.3-Flash). Runtime hot-updates from the remote
+ * zcode-builtin provider config (`resolveEffectiveModelIds`) when models are
+ * not explicitly pinned in YAML. Do not trim MODELS itself to match: the
+ * translator still needs the full catalog for maxOutputTokens clamps and
+ * reasoning detection on unadvertised (but forwardable) models.
  */
-export const ADVERTISED_MODEL_IDS: readonly string[] = ["glm-5.3", "glm-5.3-flash"];
+export const ADVERTISED_MODEL_IDS: readonly string[] = ["glm-5.4", "glm-5.3", "glm-5.3-flash"];

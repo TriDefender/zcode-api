@@ -4,7 +4,8 @@
  * 四个火山官方形状的 REST 面（`/api/v3/images/generations`、
  * `/api/v3/contents/generations/tasks`、`/api/v3/auc/bigmodel/recognize/flash`、
  * `/api/v3/tts/create`）对内都翻译成 ZCode 自己的 ToolHub REST 与官方
- * Server MCP（`/api/v1/mcp/server/video_edit`）调用。出站鉴权与 /mcp 面
+ * ToolHub speech REST（`seed_asr/{invoke,tasks/query}` / `stepfun_tts/invoke`；
+ * 2024-11 前的旧 video_edit MCP 语音面已于 2026-12-27 迁移）调用。出站鉴权与 /mcp 面
  * 同配方（`buildOfficialMcpAuthHeaders`：Authorization Bearer JWT +
  * X-Bigmodel-Authorization Bearer coding-plan key + Bigmodel-Target-Type
  * PERSONAL）——这正是官方插件在每次 tools/call 的
@@ -31,7 +32,7 @@ export type MediaAuthStatus =
   | { ok: false; reason: MediaCredentialReason; message: string };
 
 /**
- * ToolHub 与 video_edit 两个平面的门禁完全一致（同一套身份头），所以四个
+ * ToolHub 各语音平面门禁一致（同一套身份头），所以四个
  * 兼容面共用这一个判定。镜像 routes-mcp.ts::resolveMcpAuth。
  */
 export function resolveMediaAuth(cred: Credential | null, plan: ProxyConfig["plan"]): MediaAuthStatus {

@@ -22,6 +22,8 @@ import type {
   TicketStatusResult,
 } from "./types.js";
 import { OffPeakServerError } from "./types.js";
+import { buildNodeApiClientHeaders } from "../proxy/identity.js";
+import type { ProxyIdentity } from "../config/types.js";
 
 export interface OffPeakClientOptions {
   origin: string;
@@ -32,6 +34,13 @@ export interface OffPeakClientOptions {
   fetchImpl?: (url: string | URL | Request, init?: RequestInit) => Promise<Response>;
   /** Settle-specific timeout override (default = controlTimeoutMs). Set lower for fire-and-forget abort paths. */
   settleTimeoutMs?: number;
+  /**
+   * 4.2.1 parity: control-plane requests go through the host NodeApiClient
+   * wrapper (`withZCodeEndpointHeaders` + `withRequestIdHeader`) — full TV
+   * context identity headers + x-request-id. Callers pass config.identity.
+   * When omitted (unit tests), only the explicit business headers are sent.
+   */
+  identity?: ProxyIdentity;
 }
 
 const DEFAULT_CONTROL_TIMEOUT_MS = 15_000;
@@ -54,7 +63,7 @@ export function createOffPeakClient(opts: OffPeakClientOptions): OffPeakClient {
   const settleTimeoutMs = opts.settleTimeoutMs ?? controlTimeoutMs;
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
 
-  function buildHeaders(hasBody: boolean): Record<string, string> {
+  function buildHeaders(hasBody: boolean): Record<string, string> | Headers {
     const h: Record<string, string> = {
       authorization: `Bearer ${credentials.jwt}`,
       "x-coding-plan-api-key": credentials.codingPlanApiKey,
@@ -62,7 +71,7 @@ export function createOffPeakClient(opts: OffPeakClientOptions): OffPeakClient {
     if (hasBody) h["content-type"] = "application/json";
     if (credentials.bigmodelOrganization) h["bigmodel-organization"] = credentials.bigmodelOrganization;
     if (credentials.bigmodelProject) h["bigmodel-project"] = credentials.bigmodelProject;
-    return h;
+    return opts.identity ? buildNodeApiClientHeaders(opts.identity, h) : h;
   }
 
   async function request(

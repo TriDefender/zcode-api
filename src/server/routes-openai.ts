@@ -5,6 +5,8 @@ import { proxyRequest, type ProxyHandlerOptions } from "../proxy/handler.js";
 import { MODELS } from "../provider/models.js";
 import type { OpenAIModelList } from "../translator/types.js";
 import type { ProxyConfig } from "../config/types.js";
+import type { AuthManager } from "../auth/manager.js";
+import { resolveEffectiveModelIds, warmProviderConfigForCredential } from "../highspeed/provider-config.js";
 
 /** Handle POST /v1/chat/completions — forward OpenAI-compatible chat requests upstream. */
 export async function handleChatCompletions(
@@ -71,8 +73,16 @@ const CODEX_BEHAVIOR_DEFAULTS = {
 };
 
 /** Handle GET /v1/models — return the advertised model list in OpenAI format. */
-export function handleListModels(req: Request, config: ProxyConfig): Response {
-  const advertised = resolveAdvertisedModels(config.models);
+export function handleListModels(req: Request, config: ProxyConfig, auth?: AuthManager): Response {
+  if (auth && config.modelsExplicit === false) {
+    // Auto-updatable list: refresh the remote zcode-builtin snapshot in the
+    // background (providerRules[].config.builtinModelIds). Fire-and-forget —
+    // this response uses the latest snapshot/default; later calls see updates.
+    void auth.getCredential()
+      .then((cred) => warmProviderConfigForCredential(config, cred.jwt))
+      .catch(() => {});
+  }
+  const advertised = resolveAdvertisedModels(resolveEffectiveModelIds(config));
   // Rich catalog face, keyed on the `client_version` query param being present
   // (any value): codex always appends it when fetching its model catalog
   // (codex-rs/codex-api/src/endpoint/models.rs — GET {base_url}/models), and

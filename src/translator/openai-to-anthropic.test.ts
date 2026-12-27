@@ -1739,4 +1739,41 @@ describe("translateRequestOpenAIToAnthropic: video_url / file parts", () => {
       title: "log.pdf",
     });
   });
+
+describe("GLM-5.2 reasoning effort (rev53 disabled|high|max)", () => {
+  it("reasoning_effort high/low/medium → effort high; max/xhigh → effort max (no low level)", () => {
+    for (const [effort, expected] of [["high", "high"], ["low", "high"], ["medium", "high"], ["max", "max"], ["xhigh", "max"]] as const) {
+      const req: OpenAIChatRequest = {
+        model: "glm-5.2",
+        messages: [{ role: "user", content: "Hi" }],
+        reasoning_effort: effort,
+        max_tokens: 40_000,
+      };
+      const result = translateRequestOpenAIToAnthropic(req);
+      expect(result.output_config).toEqual({ effort: expected });
+      expect(result.thinking).toMatchObject({ type: "enabled" });
+      expect(result.thinking?.budget_tokens).toBeGreaterThan(0);
+    }
+  });
+
+  it("reasoning_effort none → thinking disabled and no output_config", () => {
+    const result = translateRequestOpenAIToAnthropic({
+      model: "glm-5.2",
+      messages: [{ role: "user", content: "Hi" }],
+      reasoning_effort: "none",
+    });
+    expect(result.thinking).toEqual({ type: "disabled" });
+    expect(result.output_config).toBeUndefined();
+  });
+
+  it("no effort/thinking keeps the generic glm-5.2 default (1024-budget thinking, no output_config)", () => {
+    const result = translateRequestOpenAIToAnthropic({
+      model: "glm-5.2",
+      messages: [{ role: "user", content: "Hi" }],
+    });
+    expect(result.thinking).toEqual({ type: "enabled", budget_tokens: 1024 });
+    expect(result.output_config).toBeUndefined();
+  });
+});
+
 });

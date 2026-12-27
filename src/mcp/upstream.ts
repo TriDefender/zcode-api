@@ -9,17 +9,19 @@
  * `https://zcode.z.ai/api/v1/mcp/server/finance_tianyancha` (initialize →
  * 200 + serverInfo `zcode-official-mcp`):
  *   Authorization: Bearer <zcode JWT>                        (Credential.jwt)
- *   X-Bigmodel-Authorization: Bearer <coding-plan API key>   (credentialString)
+ *   X-Bigmodel-Authorization: Bearer <coding-plan token>     (codingPlanLoginToken)
  *   Bigmodel-Target-Type: PERSONAL                           (individual plan)
  *
- * Corrections vs the 3.14.3 host bundle reading (see NOTEPAD §F): the bundle's
- * `tw`/`nw` suggests the plan header carries the raw OAuth access token from
- * the `oauth:{family}:access_token` slot — but that slot is `enc:v1:`-encrypted
- * in the desktop store (content unverifiable), and the API-key variant is what
- * actually authenticates. Identity-only (Authorization alone) is rejected by
- * the gateway with JSON-RPC 3101 "coding plan is required", so start-plan
- * credentials cannot serve this plane at all (routes surface that as 400
- * `mcp_plan_unsupported`, mirroring the async-route pattern).
+ * 4.2.1 alignment: the host `resolveOfficialMcpCredentials` sends the stored
+ * login token (`c.accessToken`: zai = z/login business token, bigmodel family
+ * = raw/linked OAuth token). `codingPlanLoginToken` prefers
+ * `Credential.oauthAccessToken` and falls back to the legacy
+ * `credentialString` (`apiKey[.secret]`, live-verified 2026-09-25) for
+ * credentials stored before the project-access-token plane.
+ * Identity-only (Authorization alone) is rejected by the gateway with
+ * JSON-RPC 3101 "coding plan is required", so start-plan credentials cannot
+ * serve this plane at all (routes surface that as 400 `mcp_plan_unsupported`,
+ * mirroring the async-route pattern).
  *
  * 2026-12-15: finance/legal ToolHub pointer plugins use the same auth trio
  * against `{origin}/api/v1/toolhub/mcp/{provider}/{channel}`; catalogue
@@ -27,7 +29,7 @@
  *
  * @see _reverse/NOTEPAD.md "Official plugin MCP"
  */
-import { credentialString, type Credential } from "../auth/types.js";
+import { codingPlanLoginToken, type Credential } from "../auth/types.js";
 
 type OfficialMcpAuthMode = "coding-plan";
 export type McpCredentialReason = "missing_jwt";
@@ -63,7 +65,7 @@ export function buildOfficialMcpAuthHeaders(cred: Credential): OfficialMcpAuth {
     mode: "coding-plan",
     headers: {
       Authorization: `Bearer ${jwt}`,
-      "X-Bigmodel-Authorization": `Bearer ${credentialString(cred).trim()}`,
+      "X-Bigmodel-Authorization": `Bearer ${codingPlanLoginToken(cred).trim()}`,
       "Bigmodel-Target-Type": "PERSONAL",
     },
   };

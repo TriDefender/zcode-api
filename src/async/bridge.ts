@@ -21,7 +21,8 @@ import type { OffPeakClient } from "./client.js";
 import type { OffPeakCredentials, TakeTicketResult, TicketState } from "./types.js";
 import { isTicketExpired, isTicketReady } from "./types.js";
 import { keepaliveFrame } from "./keepalive.js";
-import { buildIdentityHeaders } from "../proxy/identity.js";
+import { buildLlmIdentityHeaders } from "../proxy/identity.js";
+import { ANTHROPIC_SDK_UA } from "../proxy/upstream.js";
 import type { ProxyIdentity } from "../config/types.js";
 import { SSE_FRAME_SPLIT } from "../translator/sse-translator.js";
 
@@ -180,12 +181,21 @@ export function runAsyncBridge(opts: BridgeOptions): { stream: ReadableStream<Ui
 
   async function forwardLLM(ticketId: string): Promise<{ response: Response; expiredInBody: boolean }> {
     const url = `${opts.origin.replace(/\/+$/, "")}/api/v1/off-peak/anthropic/v1/messages`;
+    // 4.2.1 buildOffPeakRequestAuth (`mz`): apiKey defaults to the zcode JWT
+    // (anthropic SDK -> x-api-key), plus Authorization Bearer jwt,
+    // X-Coding-Plan-Api-Key (project JWT) and X-Off-Peak-Ticket-ID; the
+    // standard LLM provider identity set (never the TV context set — LLM
+    // traffic carries no X-Device-Mid) and anthropic SDK UA/version apply.
+    const identityHeaders = buildLlmIdentityHeaders(opts.identity);
     const headers: Record<string, string> = {
       "content-type": "application/json",
+      "anthropic-version": "2023-06-01",
+      "x-api-key": opts.credentials.jwt,
       authorization: `Bearer ${opts.credentials.jwt}`,
       "x-coding-plan-api-key": opts.credentials.codingPlanApiKey,
       "x-off-peak-ticket-id": ticketId,
-      ...buildIdentityHeaders(opts.identity),
+      ...identityHeaders,
+      "User-Agent": `${identityHeaders["User-Agent"]} ${ANTHROPIC_SDK_UA}`,
     };
     if (opts.credentials.bigmodelOrganization) headers["bigmodel-organization"] = opts.credentials.bigmodelOrganization;
     if (opts.credentials.bigmodelProject) headers["bigmodel-project"] = opts.credentials.bigmodelProject;

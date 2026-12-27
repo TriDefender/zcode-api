@@ -226,3 +226,45 @@ describe("fetchCaptchaConfig cadence — real-client mirror (§H 十轮)", () =>
     expect(fetches).toBe(1); // mirror clientConfigRequest dedup
   });
 });
+
+describe("captcha configs fetch — 4.2.1 NodeApiClient header alignment", () => {
+  beforeEach(() => { captcha.__resetCaptchaConfigCacheForTests(); });
+  afterEach(() => { captcha.__setConfigsFetchForTests(null); });
+
+  it("carries context identity + x-request-id + Bearer zcode JWT when auth context is provided", async () => {
+    let seen: Headers | undefined;
+    let seenUrl = "";
+    captcha.__setConfigsFetchForTests((async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen = new Headers(init?.headers);
+      seenUrl = String(input);
+      return jsonResp(DISABLED_BODY);
+    }) as unknown as typeof fetch);
+    const token = await captcha.getCaptchaToken("test-1.0.0", {
+      jwt: "zcode-jwt",
+      identity: {
+        appVersion: "4.2.1",
+        sourceTitle: "cli",
+        refererOrigin: "https://zcode.z.ai",
+        deviceMid: "11111111-2222-4333-8444-555555555555",
+      },
+    });
+    expect(token).toBeNull();
+    expect(seenUrl).toContain("app_version=test-1.0.0");
+    expect(seenUrl).toContain("platform=win32-x64"); // subscription plane convention (not provider-config's windows-x86_64)
+    expect(seen!.get("authorization")).toBe("Bearer zcode-jwt");
+    expect(seen!.get("x-title")).toBe("Z Code@electron");
+    expect(seen!.get("x-zcode-app-version")).toBe("4.2.1");
+    expect(seen!.get("x-device-mid")).toBe("11111111-2222-4333-8444-555555555555");
+    expect(seen!.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("stays headerless when no auth context is supplied (unit-test callers / anonymous warmup)", async () => {
+    let seen: Headers | undefined;
+    captcha.__setConfigsFetchForTests((async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seen = new Headers(init?.headers);
+      return jsonResp(DISABLED_BODY);
+    }) as unknown as typeof fetch);
+    expect(await captcha.getCaptchaToken("test-1.0.0")).toBeNull();
+    expect(seen!.get("authorization")).toBeNull();
+  });
+});

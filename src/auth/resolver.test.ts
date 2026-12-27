@@ -100,12 +100,12 @@ describe("KeyResolver", () => {
     expect(result.apiKey).toBe("existingApiKey");
   });
 
-  it("findOrCreateApiKey creates new key when not found", async () => {
-    let createdKey = false;
+  it("findOrCreateApiKey creates new key when not found (4.2.1 body carries usageScene=1)", async () => {
+    const createdBodies: Record<string, unknown>[] = [];
     const fetchImpl = mockFetch({
       "api_keys": (body) => {
         if (body) {
-          createdKey = true;
+          createdBodies.push(JSON.parse(body) as Record<string, unknown>);
           return bizResponse({ apiKey: "newApiKey123" });
         }
         return bizResponse([]);
@@ -113,7 +113,7 @@ describe("KeyResolver", () => {
     });
     const resolver = new KeyResolver(fetchImpl);
     const result = await resolver.findOrCreateApiKey("https://api.z.ai", "Bearer tok", "org1", "proj1");
-    expect(createdKey).toBe(true);
+    expect(createdBodies[0]).toEqual({ name: "zcode-api-key", usageScene: 1 });
     expect(result.apiKey).toBe("newApiKey123");
   });
 
@@ -146,16 +146,10 @@ describe("KeyResolver", () => {
     expect(result.apiKey).toBe("freshlyCreated");
   });
 
-  it("getSecretKey retrieves secret via apiKey value", async () => {
-    const fetchImpl = mockFetch({
-      "copy/": () => bizResponse({ secretKey: "theSecretKey" }),
-    });
-    const resolver = new KeyResolver(fetchImpl);
-    const secret = await resolver.getSecretKey("https://api.z.ai", "Bearer tok", "org1", "proj1", "myApiKey123");
-    expect(secret).toBe("theSecretKey");
-  });
-
-  it("resolveCodingPlanCredential returns Z.AI credential with secret", async () => {
+  it("resolveCodingPlanCredential zai mints a project_access JWT (no api_keys/copy; login token rides along)", async () => {
+    const calls: { copy: number; accessTokensAuth: string[]; accessTokensBody: Record<string, unknown>[]; accessTokensUrl: string[] } = {
+      copy: 0, accessTokensAuth: [], accessTokensBody: [], accessTokensUrl: [],
+    };
     const fetchImpl = mockFetch({
       "/auth/z/login": () => new Response(JSON.stringify({ access_token: "bizTok" }), {
         status: 200, headers: { "content-type": "application/json" },
@@ -163,7 +157,14 @@ describe("KeyResolver", () => {
       "getCustomerInfo": () => bizResponse({
         organizations: [{ organizationId: "o1", organizationName: "默认机构", projects: [{ projectId: "p1", projectName: "默认项目" }] }],
       }),
-      "api_keys/copy": () => bizResponse({ secretKey: "mySecret" }),
+      // Negative-suppression trap: the removed 3.12.3 api_keys/copy endpoint must never be hit.
+      "api_keys/copy": () => { calls.copy += 1; return new Response("gone", { status: 404 }); },
+      "access_tokens": (_body, auth, url) => {
+        calls.accessTokensAuth.push(auth ?? "");
+        calls.accessTokensUrl.push(url ?? "");
+        calls.accessTokensBody.push(JSON.parse(_body ?? "{}") as Record<string, unknown>);
+        return bizResponse({ enable: true, accessToken: "project.jwt.token", tokenType: "Bearer", expiresIn: 18000, expiresAt: 123 });
+      },
       "api_keys": (body) => {
         if (body) return bizResponse({ apiKey: "myApiKey" });
         return bizResponse([]);
@@ -171,33 +172,38 @@ describe("KeyResolver", () => {
     });
     const resolver = new KeyResolver(fetchImpl);
     const cred = await resolver.resolveCodingPlanCredential("accessTok", "zai");
+    expect(calls.copy).toBe(0);
+    expect(calls.accessTokensUrl[0]).toContain("/organization/o1/projects/p1/api_keys/myApiKey/access_tokens");
+    expect(calls.accessTokensAuth[0]).toBe("Bearer bizTok");
+    expect(calls.accessTokensBody[0]).toEqual({ clientType: "zcode", clientVersion: "4.2.1" });
     expect(cred.apiKey).toBe("myApiKey");
-    expect(cred.secret).toBe("mySecret");
     expect(cred.provider).toBe("zai");
+    // 4.2.1 saveZaiLoginCredentials stores the z/login business token; runtime re-mints from it.
+    expect(cred.oauthAccessToken).toBe("bizTok");
+    expect(cred.secret).toBeUndefined();
   });
 
-  it("resolveCodingPlanCredential zai REJECTS on missing secretKey (3.12.3 requireSecretKey)", async () => {
-    const fetchImpl = mockFetch({
-      "/auth/z/login": () => new Response(JSON.stringify({ access_token: "bizTok" }), {
-        status: 200, headers: { "content-type": "application/json" },
-      }),
+  it("resolveCodingPlanCredential zai fails when access_tokens returns no accessToken or enable=false", async () => {
+    const mk = (data: unknown) => mockFetch({
+      "/auth/z/login": () => new Response(JSON.stringify({ access_token: "bizTok" }), { status: 200 }),
       "getCustomerInfo": () => bizResponse({
         organizations: [{ organizationId: "o1", organizationName: "默认机构", projects: [{ projectId: "p1", projectName: "默认项目" }] }],
       }),
-      "api_keys/copy": () => bizResponse({}),
-      "api_keys": (body) => {
-        if (body) return bizResponse({ apiKey: "myApiKey" });
-        return bizResponse([]);
-      },
+      "access_tokens": () => bizResponse(data),
+      "api_keys": (body) => (body ? bizResponse({ apiKey: "myApiKey" }) : bizResponse([])),
     });
-    const resolver = new KeyResolver(fetchImpl);
-    await expect(resolver.resolveCodingPlanCredential("accessTok", "zai"))
-      .rejects.toThrow(/missing secretKey/);
+    await expect(new KeyResolver(mk({})).resolveCodingPlanCredential("accessTok", "zai"))
+      .rejects.toThrow(/accessToken missing or empty/);
+    await expect(new KeyResolver(mk({ enable: false })).resolveCodingPlanCredential("accessTok", "zai"))
+      .rejects.toThrow(/enable=false/);
   });
 
   it("resolveCodingPlanCredential zai_cn uses the LINKED bigmodel token on bigmodel.cn (zai-side token never sent) and keeps the flavor", async () => {
     let zLoginCalls = 0;
     let bigmodelHostSeen = false;
+    let copyCalls = 0;
+    let mintAuth = "";
+    let mintUrl = "";
     const fetchImpl = mockFetch({
       "/auth/z/login": () => {
         zLoginCalls += 1;
@@ -217,7 +223,12 @@ describe("KeyResolver", () => {
           organizations: [{ organizationId: "o1", organizationName: "默认机构", projects: [{ projectId: "p1", projectName: "默认项目" }] }],
         });
       },
-      "api_keys/copy": () => bizResponse({ secretKey: "mySecret" }),
+      "api_keys/copy": () => { copyCalls += 1; return bizResponse({ secretKey: "mySecret" }); },
+      "access_tokens": (_body, auth, url) => {
+        mintAuth = auth ?? "";
+        mintUrl = url ?? "";
+        return bizResponse({ enable: true, accessToken: "project.jwt.token", tokenType: "Bearer", expiresIn: 18000 });
+      },
       "api_keys": (body) => {
         if (body) return bizResponse({ apiKey: "myApiKey" });
         return bizResponse([]);
@@ -231,10 +242,15 @@ describe("KeyResolver", () => {
     // Mirror of the host adapter: NO z/login exchange for the CN flavor.
     expect(zLoginCalls).toBe(0);
     expect(bigmodelHostSeen).toBe(true);
-    expect(cred.apiKey).toBe("myApiKey.mySecret");
+    expect(copyCalls).toBe(0);
+    // access_tokens always uses Bearer even on bigmodel (getCustomerInfo used the bare token).
+    expect(mintAuth).toBe("Bearer linked_bm_token");
+    expect(mintUrl).toContain("https://bigmodel.cn/api/biz/v1/organization/o1/projects/p1/api_keys/myApiKey/access_tokens");
+    expect(cred.apiKey).toBe("myApiKey");
+    expect(cred.secret).toBeUndefined();
     // The credential keeps its flavor; consumers fold zai_cn into the bigmodel family.
     expect(cred.provider).toBe("zai_cn");
-    // The LINKED token rides along for the bigmodel JWT-mint signing plane.
+    // The LINKED token rides along so AuthManager can mint the runtime request JWT.
     expect(cred.oauthAccessToken).toBe("linked_bm_token");
   });
 
@@ -245,12 +261,21 @@ describe("KeyResolver", () => {
       .rejects.toThrow(/no linked BigModel credential/);
   });
 
-  it("resolveCodingPlanCredential bigmodel tolerates a missing secretKey (bundle keeps requireSecretKey unset)", async () => {
+  it("resolveCodingPlanCredential bigmodel mints via access_tokens and returns the apiKeyId (no copy/secret)", async () => {
+    let copyCalls = 0;
+    let mintAuth = "";
     const fetchImpl = mockFetch({
-      "getCustomerInfo": () => bizResponse({
-        organizations: [{ organizationId: "o1", organizationName: "默认机构", projects: [{ projectId: "p1", projectName: "默认项目" }] }],
-      }),
-      "api_keys/copy": () => bizResponse({}),
+      "getCustomerInfo": (_body, auth) => {
+        if (auth !== "accessTok") return new Response("unauthorized", { status: 401 });
+        return bizResponse({
+          organizations: [{ organizationId: "o1", organizationName: "默认机构", projects: [{ projectId: "p1", projectName: "默认项目" }] }],
+        });
+      },
+      "api_keys/copy": () => { copyCalls += 1; return bizResponse({}); },
+      "access_tokens": (_body, auth) => {
+        mintAuth = auth ?? "";
+        return bizResponse({ enable: true, accessToken: "project.jwt.token", tokenType: "Bearer", expiresIn: 18000 });
+      },
       "api_keys": (body) => {
         if (body) return bizResponse({ apiKey: "bmKey" });
         return bizResponse([]);
@@ -258,8 +283,11 @@ describe("KeyResolver", () => {
     });
     const resolver = new KeyResolver(fetchImpl);
     const cred = await resolver.resolveCodingPlanCredential("accessTok", "bigmodel");
+    expect(copyCalls).toBe(0);
+    expect(mintAuth).toBe("Bearer accessTok");
     expect(cred.apiKey).toBe("bmKey");
     expect(cred.secret).toBeUndefined();
     expect(cred.provider).toBe("bigmodel");
+    expect(cred.oauthAccessToken).toBe("accessTok");
   });
 });

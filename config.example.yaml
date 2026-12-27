@@ -56,7 +56,12 @@ defaultModel: glm-5.3
 # Any model id still forwards upstream (no whitelist enforcement); ids outside
 # the pinned catalog are advertised without specs (no context window/reasoning
 # levels) until added to MODELS in src/provider/models.ts.
+# This list mirrors ZCode 4.2.1 rev53 coding-plan builtinModelIds; leaving it
+# at a built-in default lets the remote zcode-builtin provider config
+# hot-update it (client/configs -> CDN providerRules). Set a custom list here
+# to pin it instead.
 models:
+  - glm-5.4
   - glm-5.3
   - glm-5.3-flash
 

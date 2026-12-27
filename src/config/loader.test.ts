@@ -139,6 +139,7 @@ logging:
     expect(cfg.provider).toBe("zai_cn");
     expect(cfg.defaultModel).toBe("glm-4.6");
     expect(cfg.models).toEqual(["glm-4.6", "glm-4.5"]);
+    expect(cfg.modelsExplicit).toBe(true);
     expect(cfg.logging.level).toBe("debug");
   });
 
@@ -150,7 +151,9 @@ logging:
     expect(cfg.server.host).toBe("0.0.0.0");
     expect(cfg.provider).toBe("zai");
     expect(cfg.defaultModel).toBe("glm-5.3");
-    expect(cfg.models).toEqual(["glm-5.3", "glm-5.3-flash"]);
+    expect(cfg.models).toEqual(["glm-5.4", "glm-5.3", "glm-5.3-flash"]);
+    // No models: pinned in YAML → auto-updatable from remote provider config.
+    expect(cfg.modelsExplicit).toBe(false);
     expect(cfg.logging.level).toBe("info");
     expect(cfg.providers.zai.anthropicBase).toBe("https://api.z.ai/api/anthropic");
     expect(cfg.providers.zai_cn.openaiBase).toBe("https://open.bigmodel.cn/api/coding/paas/v4");
@@ -537,7 +540,7 @@ identity:
   refererOrigin: "https://example.com"
 `);
     const cfg = loadConfig(path);
-    expect(cfg.identity.appVersion).toBe("4.2.0");
+    expect(cfg.identity.appVersion).toBe("4.2.1");
     expect(cfg.identity.sourceTitle).toBe("electron");
     expect(cfg.identity.refererOrigin).toBe("https://example.com");
   });

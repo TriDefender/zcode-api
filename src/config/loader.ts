@@ -35,7 +35,7 @@ const ENV = {
  * (see _reverse/MANIFEST.md). Not configurable: the identity.appVersion YAML
  * key and the ZCODE_APP_VERSION env override were removed on 2026-10-27.
  */
-export const DEFAULT_APP_VERSION = "4.2.0";
+export const DEFAULT_APP_VERSION = "4.2.1";
 
 const DEFAULTS = {
   PORT: 8080,
@@ -43,7 +43,9 @@ const DEFAULTS = {
   PROVIDER: "zai" as const,
   PLAN: "coding-plan" as const,
   DEFAULT_MODEL: "glm-5.3",
-  MODELS: ["glm-5.3", "glm-5.3-flash"],
+  // ZCode 4.2.1 rev53 coding-plan providerRules[].builtinModelIds (hot-updated
+  // from the remote zcode-builtin provider config when models are not pinned).
+  MODELS: ["glm-5.4", "glm-5.3", "glm-5.3-flash"],
   LOG_LEVEL: "info" as const,
   ZAI_ANTHROPIC_BASE: "https://api.z.ai/api/anthropic",
   ZAI_OPENAI_BASE: "https://api.z.ai/api/coding/paas/v4",
@@ -67,7 +69,7 @@ const DEFAULTS = {
   // env origin — NOT for production traffic. 3.14.3 `p1`/`air`).
   MCP_GATEWAY_ORIGIN: "https://zcode.z.ai",
   // Seed 系媒体兼容面（/api/v3/images|contents|auc|tts）上游 origin：ToolHub
-  // 与官方 video_edit MCP 同宿于 zcode.z.ai（插件 ZCODE_BASE_URL 生产兜底）。
+  // 与官方 ToolHub 同宿于 zcode.z.ai（插件 ZCODE_BASE_URL 生产兜底）。
   MEDIA_ENABLED: true,
   MEDIA_ORIGIN: "https://zcode.z.ai",
   ASYNC_ENABLED: false,
@@ -132,7 +134,20 @@ export function loadConfig(path: string): ProxyConfig {
 
   // --- models ---
   const defaultModel = typeof parsed?.defaultModel === "string" ? parsed.defaultModel : DEFAULTS.DEFAULT_MODEL;
-  const models = Array.isArray(parsed?.models) ? parsed.models : [...DEFAULTS.MODELS];
+  const parsedModels = Array.isArray(parsed?.models)
+    ? (parsed.models as unknown[]).filter((m): m is string => typeof m === "string" && m.trim().length > 0).map((m) => m.trim())
+    : null;
+  const models = parsedModels !== null ? parsedModels : [...DEFAULTS.MODELS];
+  // `models:` pinned by the user blocks the remote zcode-builtin provider-list
+  // hot update; built-in default lists (current rev53 list + the legacy
+  // 5.3/5.3-flash pair written by older config templates) stay auto-updatable.
+  const BUILT_IN_DEFAULT_MODEL_LISTS: ReadonlyArray<readonly string[]> = [
+    [...DEFAULTS.MODELS],
+    ["glm-5.3", "glm-5.3-flash"],
+  ];
+  const sameList = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((id, i) => id === b[i]);
+  const modelsExplicit = parsedModels !== null && !BUILT_IN_DEFAULT_MODEL_LISTS.some((list) => sameList(parsedModels, list));
 
   // --- logging ---
   const logLevel = resolveLogLevel(parsed?.logging?.level);
@@ -165,6 +180,7 @@ export function loadConfig(path: string): ProxyConfig {
     providers: { zai, zai_cn },
     defaultModel,
     models,
+    modelsExplicit,
     identity,
     clientIdentity,
     responses,

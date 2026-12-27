@@ -675,13 +675,17 @@ describe("runAsyncBridge — credentials + URL composition", () => {
   it("forwards credentials as headers + ticket id on the upstream LLM call", async () => {
     const client = makeMockClient({ initialTicketState: "ready" });
 
-    let capturedReq: { url: string; auth: string; apiKey: string; ticketId: string; body: string } | undefined;
+    let capturedReq: { url: string; auth: string; apiKey: string; xApiKey: string; deviceMid: string | null; userAgent: string; anthropicVersion: string | null; ticketId: string; body: string } | undefined;
     const fetchImpl = async (url: string | URL | Request, init?: RequestInit) => {
       const req = new Request(typeof url === "string" ? url : url.toString(), init);
       capturedReq = {
         url: req.url,
         auth: req.headers.get("authorization") ?? "",
         apiKey: req.headers.get("x-coding-plan-api-key") ?? "",
+        xApiKey: req.headers.get("x-api-key") ?? "",
+        deviceMid: req.headers.get("x-device-mid"),
+        userAgent: req.headers.get("user-agent") ?? "",
+        anthropicVersion: req.headers.get("anthropic-version"),
         ticketId: req.headers.get("x-off-peak-ticket-id") ?? "",
         body: await req.text(),
       };
@@ -710,6 +714,11 @@ describe("runAsyncBridge — credentials + URL composition", () => {
     expect(capturedReq!.auth).toBe("Bearer the-jwt");
     expect(capturedReq!.apiKey).toBe("the-key");
     expect(capturedReq!.ticketId).toBe("t-xyz");
+    // 4.2.1 buildOffPeakRequestAuth: apiKey defaults to the zcode JWT.
+    expect(capturedReq!.xApiKey).toBe("the-jwt");
+    expect(capturedReq!.deviceMid).toBeNull(); // LLM identity plane never carries X-Device-Mid
+    expect(capturedReq!.userAgent).toContain("ai-sdk/anthropic/");
+    expect(capturedReq!.anthropicVersion).toBe("2023-06-01");
     expect(capturedReq!.body).toBe('{"model":"glm-4.6"}');
   });
 });

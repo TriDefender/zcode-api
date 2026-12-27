@@ -32,8 +32,7 @@ describe("models", () => {
     expect(MODELS).toHaveLength(12);
     const ids = MODELS.map((m) => m.id);
     // Current-gen defaults lead the advertised list; the rest newest→oldest.
-    // glm-5.4 (2026-11-23) leads as the newest flagship; it is NOT yet the
-    // advertised default (ADVERTISED_MODEL_IDS still 5.3 + 5.3-flash).
+    // glm-5.4 leads as the newest flagship and is on the rev53 advertised list.
     expect(ids).toEqual([
       "glm-5.4", "glm-5.3", "glm-5.3-flash", "glm-5.2", "glm-5.1", "glm-5",
       "glm-5-turbo", "glm-5v-turbo", "glm-4.7", "glm-4.6", "glm-4.6v",
@@ -99,11 +98,12 @@ describe("models", () => {
     expect(v("glm-5.2")).toBeUndefined();
   });
 
-  it("defaults the advertised face to exactly the glm-5.3 pair", () => {
+  it("defaults the advertised face to the rev53 coding-plan list (glm-5.4 + glm-5.3 + glm-5.3-flash)", () => {
     // ADVERTISED_MODEL_IDS is the default /v1/models + webui face (loader
     // DEFAULTS.MODELS mirrors it); every default entry is backed by a full
-    // catalog entry (spec parity).
-    expect(ADVERTISED_MODEL_IDS).toEqual(["glm-5.3", "glm-5.3-flash"]);
+    // catalog entry (spec parity). Remote provider-config hot-update overrides
+    // this when YAML does not pin models.
+    expect(ADVERTISED_MODEL_IDS).toEqual(["glm-5.4", "glm-5.3", "glm-5.3-flash"]);
     for (const id of ADVERTISED_MODEL_IDS) {
       expect(MODELS.find((e) => e.id === id)).toBeDefined();
     }

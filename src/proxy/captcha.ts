@@ -14,6 +14,23 @@
  * flags it as `verifyCode: F001`. See captcha-happy.ts.
  */
 import { shutdownCaptchaSolver } from "./captcha-solver.js";
+import { buildNodeApiClientHeaders } from "./identity.js";
+import type { ProxyIdentity } from "../config/types.js";
+
+/** Optional auth/identity for the client/configs fetch (4.2.1 NodeApiClient
+ *  wrapper: TV context headers + x-request-id + Bearer zcode JWT). */
+export interface CaptchaConfigAuth {
+  jwt?: string;
+  identity?: ProxyIdentity;
+}
+
+function buildConfigsHeaders(auth?: CaptchaConfigAuth): HeadersInit | undefined {
+  if (!auth || (!auth.identity && !auth.jwt)) return undefined;
+  const explicit = auth.jwt ? { Authorization: `Bearer ${auth.jwt}` } : undefined;
+  return auth.identity
+    ? buildNodeApiClientHeaders(auth.identity, explicit)
+    : explicit;
+}
 import {
   configureCaptchaPool,
   prefillCaptchaPool,
@@ -64,7 +81,7 @@ export function detectCaptchaChallenge(resp: Response): string | null {
 }
 
 
-async function fetchCaptchaConfig(appVersion: string): Promise<FetchedCaptchaConfig | null> {
+async function fetchCaptchaConfig(appVersion: string, auth?: CaptchaConfigAuth): Promise<FetchedCaptchaConfig | null> {
   if (cachedConfig.expiresAt > Date.now()) return cachedConfig.value;
   if (configsFetchInFlight) return configsFetchInFlight;
   configsFetchInFlight = (async () => {
@@ -78,7 +95,11 @@ async function fetchCaptchaConfig(appVersion: string): Promise<FetchedCaptchaCon
       const rawTimeoutMs = Number(process.env.CAPTCHA_CONFIG_TIMEOUT_MS || 15_000);
       const cfgTimeoutMs = Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0 ? rawTimeoutMs : 15_000;
       const readConfig = async (): Promise<unknown> => {
-        const resp = await (configsFetch ?? fetch)(`${CONFIGS_API}?app_version=${encodeURIComponent(appVersion)}&platform=win32-x64`, { signal: controller.signal });
+        const headers = buildConfigsHeaders(auth);
+        const resp = await (configsFetch ?? fetch)(
+          `${CONFIGS_API}?app_version=${encodeURIComponent(appVersion)}&platform=win32-x64`,
+          { signal: controller.signal, ...(headers ? { headers } : {}) },
+        );
         if (!resp.ok || controller.signal.aborted) {
           void resp.body?.cancel().catch(() => {});
           throw new Error(`Captcha config request failed (${resp.status})`);
@@ -149,8 +170,8 @@ function captchaConfigTtlMs(): number {
  * rides along); the latest authoritative `enabled:false` remains disabled
  * through outages (§H 九轮: #002 live-烧 47s/16 次重试全因 configs 抖动，池内其实有货).
  */
-export async function getCaptchaToken(appVersion: string): Promise<{ verifyParam: string; region: string } | null> {
-  const cfg = (await fetchCaptchaConfig(appVersion)) ?? lastGoodCfg;
+export async function getCaptchaToken(appVersion: string, auth?: CaptchaConfigAuth): Promise<{ verifyParam: string; region: string } | null> {
+  const cfg = (await fetchCaptchaConfig(appVersion, auth)) ?? lastGoodCfg;
   if (!cfg) throw new Error("Captcha config unavailable");
   // 3.18.0 `qV` mirror: all three Aliyun init params must be present for the
   // official controller to solve; region feeds both the SDK init and the
@@ -177,8 +198,8 @@ export function noteDemand(): void {
  * Start background pre-solving of the token pool (happy backend).
  * Warms only the idle minimum; the pool grows on demand with traffic.
  */
-export async function startCaptchaPool(appVersion: string): Promise<void> {
-  const cfg = await fetchCaptchaConfig(appVersion);
+export async function startCaptchaPool(appVersion: string, auth?: CaptchaConfigAuth): Promise<void> {
+  const cfg = await fetchCaptchaConfig(appVersion, auth);
   if (!cfg || !cfg.enabled) return;
   // Size the pool before prefill: the module-level pool defers sizing to the
   // first configure() so a cold boot doesn't mint a storm of soon-expired

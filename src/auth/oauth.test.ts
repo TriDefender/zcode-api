@@ -171,7 +171,7 @@ describe("ZaiOAuthClient (server-mediated cli login)", () => {
       expect(interstitial).toStartWith("https://zcode.z.ai/app/oauth/login?");
       const inner = new URL(interstitial);
       expect(inner.searchParams.get("redirect")).toBe("zcode://oauth/callback");
-      expect(inner.searchParams.get("app_version")).toBe("4.2.0");
+      expect(inner.searchParams.get("app_version")).toBe("4.2.1");
     } finally {
       await client.close();
     }
@@ -294,7 +294,7 @@ describe("ZaiCnOAuthClient (3.18.2 desktop \"Z.ai (CN)\" flavor — NOTEPAD「20
       expect(interstitial).toStartWith("https://zcode.z.ai/app/oauth/login?");
       const inner = new URL(interstitial);
       expect(inner.searchParams.get("redirect")).toBe("zcode://oauth/callback");
-      expect(inner.searchParams.get("app_version")).toBe("4.2.0");
+      expect(inner.searchParams.get("app_version")).toBe("4.2.1");
       // 3.18.2 host `t===Qr` branch: the interstitial itself carries the flavor.
       expect(inner.searchParams.get("provider")).toBe("zai_cn");
     } finally {
@@ -336,6 +336,21 @@ describe("ZaiCnOAuthClient (3.18.2 desktop \"Z.ai (CN)\" flavor — NOTEPAD「20
     expect(result.linkedBigModel).toEqual({ customerId: "bm_customer_1", accessToken: "linked_bm_at" });
     expect(calls.length).toBe(3);
     expect(calls[1].url).toBe("https://zcode.z.ai/api/v1/oauth/cli/poll/flow_abc");
+  });
+
+  it("accepts the per-providerId data.zai_cn bucket as a fallback when data.zai is absent (4.2.1 CLI parser)", async () => {
+    const { impl } = scriptedFetch([
+      () => envelopeResponse(initData({ authorize_url: "https://zchat.z.ai/api/oauth/authorize?client_id=c&state=s" })),
+      () => envelopeResponse({
+        status: "ready",
+        token: "jwt_final",
+        user: { user_id: "user_cn" },
+        zai_cn: { access_token: "zai_cn_at_alt" },
+      }),
+    ]);
+    const client = new ZaiCnOAuthClient(impl, async () => {});
+    const result = await client.authorize();
+    expect(result.accessToken).toBe("zai_cn_at_alt");
   });
 
   it("a malformed data.bigmodel on a zai-family ready payload rejects (host Rw semantics)", async () => {
