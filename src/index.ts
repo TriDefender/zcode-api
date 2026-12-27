@@ -55,7 +55,7 @@ import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { ensureNodeFetchNoTimeouts } from "./runtime/node-fetch-compat.js";
 
-export const VERSION = "4.9.3";
+export const VERSION = "4.9.4";
 
 if (require.main === module) main();
 
